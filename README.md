@@ -38,9 +38,9 @@ The floating toolbar appears at the top-right when the extension is active.
 - **Browse**: hides the annotation layer so you can interact with the webpage normally while preserving your current drawing session.
 - **Annotate**: enables full interaction with Excalidraw (draw, move, edit, select).
 - **Capture**: starts region-selection mode; after you drag to select an area, the screenshot is inserted into the Excalidraw scene and mode returns to Annotate.
-- **Off**: closes the overlay completely.
+- **× (close)**: turns the overlay off completely. The **−** button next to it collapses the toolbar into a small draggable icon.
 - **Save** / **Load**: (in Annotate mode) Save stores the current scene and images in extension storage; Load replaces the canvas with the last saved scene. One global scene shared across all tabs/sites.
-- **Sync scroll (checkbox)**: when enabled, scrolling the webpage and panning the Excalidraw viewport stay in sync (active during browse/annotate behavior).
+- **Sync scroll (switch)**: when enabled, scrolling the webpage and panning the Excalidraw viewport stay in sync (active during browse/annotate behavior).
 - **Scroll target (Auto/Window)**:
   - `Auto` (recommended) syncs with the active scroll surface, including nested containers such as full-height chat panes using `overflow-y: auto`.
   - `Window` forces legacy behavior and syncs only with document/window scrolling.
@@ -66,7 +66,7 @@ The floating toolbar appears at the top-right when the extension is active.
 
 - `src/content/`: injected UI (toolbar, overlay, mode logic, capture selection, scene save/load via `sceneStorage.ts`)
 - `src/background/service-worker.ts`: extension action, tab capture, and Excalidraw file storage (IndexedDB under extension origin so saved images are shared across all sites)
-- `src/popup/`: lightweight popup UI with shortcut hint
+- `src/popup/`: popup with a button to toggle the overlay on the current tab, a shortcut list, and a link to the guide
 - `src/manifest.json`: extension permissions, icons, and entry points
 
 ## Getting Started

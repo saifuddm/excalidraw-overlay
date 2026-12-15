@@ -4,22 +4,25 @@ import type {
   ScrollableTargetOption,
   SyncScrollTargetMode,
 } from "../types";
+import Icon from "./icons";
 import {
-  checkboxLabelStyle,
+  actionButtonStyle,
+  actionRowStyle,
   getModeButtonStyle,
-  modeButtonRowStyle,
-  modeControlsColumnStyle,
-  modeToggleContainerStyle,
-  offButtonStyle,
-  targetLabelStyle,
-  targetSelectStyle,
+  getSwitchStyle,
+  getSwitchThumbStyle,
+  segmentedStyle,
+  selectStyle,
+  settingRowStyle,
+  settingsStyle,
+  shortcutStyle,
 } from "./modeToggleStyles";
 
-const MODE_SHORTCUTS: Record<Exclude<Mode, "off">, string> = {
-  browse: "Alt+B",
-  annotate: "Alt+A",
-  capture: "Alt+C",
-};
+const MODES: { mode: Exclude<Mode, "off">; label: string; shortcut: string }[] = [
+  { mode: "browse", label: "Browse", shortcut: "Alt+B" },
+  { mode: "annotate", label: "Annotate", shortcut: "Alt+A" },
+  { mode: "capture", label: "Capture", shortcut: "Alt+C" },
+];
 
 interface ModeToggleProps {
   mode: Mode;
@@ -53,86 +56,90 @@ export default function ModeToggle({
   const hasSelectedElement = selectedElementId
     ? scrollableTargetOptions.some((option) => option.id === selectedElementId)
     : true;
+  const saveLoadDisabled = mode !== "annotate" || isSaveLoadDisabled;
+  const saveLoadHint = mode !== "annotate" ? " (switch to Annotate first)" : "";
 
   return (
-    <div style={modeToggleContainerStyle}>
-      <div style={modeButtonRowStyle}>
-        <button
-          type="button"
-          onClick={() => setMode("browse")}
-          style={getModeButtonStyle(mode === "browse")}
-        >
-          <span>Browse</span>
-          <span style={{ fontSize: "10px", opacity: 0.85 }}>{MODE_SHORTCUTS.browse}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("annotate")}
-          style={getModeButtonStyle(mode === "annotate")}
-        >
-          <span>Annotate</span>
-          <span style={{ fontSize: "10px", opacity: 0.85 }}>{MODE_SHORTCUTS.annotate}</span>
-        </button>
-        {(mode === "annotate" || mode === "capture") && (
-          <button
-            type="button"
-            onClick={() => setMode("capture")}
-            style={getModeButtonStyle(mode === "capture")}
-          >
-            <span>Capture</span>
-            <span style={{ fontSize: "10px", opacity: 0.85 }}>{MODE_SHORTCUTS.capture}</span>
-          </button>
-        )}
-        <button type="button" onClick={() => setMode("off")} style={offButtonStyle}>
-          <span>Off</span>
-        </button>
+    <>
+      <div style={segmentedStyle} role="group" aria-label="Mode">
+        {MODES.map(({ mode: value, label, shortcut }) => {
+          const isActive = mode === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              className="xa-btn"
+              aria-pressed={isActive}
+              onClick={() => setMode(value)}
+              style={getModeButtonStyle(isActive)}
+              title={`${label} (${shortcut})`}
+            >
+              <Icon name={value} />
+              <span>{label}</span>
+              <span style={shortcutStyle}>{shortcut}</span>
+            </button>
+          );
+        })}
       </div>
+
       {(onSave != null || onLoad != null) && (
-        <div style={modeButtonRowStyle}>
+        <div style={actionRowStyle}>
           {onSave != null && (
             <button
               type="button"
+              className="xa-btn"
               onClick={onSave}
-              disabled={mode !== "annotate" || isSaveLoadDisabled}
-              style={getModeButtonStyle(false)}
-              title="Save scene"
+              disabled={saveLoadDisabled}
+              style={actionButtonStyle}
+              title={`Save scene${saveLoadHint}`}
             >
+              <Icon name="save" size={14} />
               Save
             </button>
           )}
           {onLoad != null && (
             <button
               type="button"
+              className="xa-btn"
               onClick={onLoad}
-              disabled={mode !== "annotate" || isSaveLoadDisabled}
-              style={getModeButtonStyle(false)}
-              title="Load scene (replaces current canvas)"
+              disabled={saveLoadDisabled}
+              style={actionButtonStyle}
+              title={`Load saved scene, replacing the canvas${saveLoadHint}`}
             >
+              <Icon name="load" size={14} />
               Load
             </button>
           )}
         </div>
       )}
-      <div style={modeControlsColumnStyle}>
-        <label style={checkboxLabelStyle}>
-          <input
-            type="checkbox"
-            checked={syncScrollEnabled}
-            onChange={(event) => setSyncScrollEnabled(event.target.checked)}
-            style={{ margin: 0 }}
-          />
-          Sync scroll
-        </label>
-        <label style={targetLabelStyle}>
-          Target
+
+      <div style={settingsStyle}>
+        <div style={settingRowStyle}>
+          <span id="xa-sync-label">Sync scroll</span>
+          <button
+            type="button"
+            role="switch"
+            className="xa-switch"
+            aria-checked={syncScrollEnabled}
+            aria-labelledby="xa-sync-label"
+            onClick={() => setSyncScrollEnabled((prev) => !prev)}
+            style={getSwitchStyle(syncScrollEnabled)}
+          >
+            <span style={getSwitchThumbStyle(syncScrollEnabled)} />
+          </button>
+        </div>
+        <label style={{ ...settingRowStyle, opacity: syncScrollEnabled ? 1 : 0.5 }}>
+          Scroll target
           <select
+            className="xa-select"
             value={syncScrollTargetMode}
+            disabled={!syncScrollEnabled}
             onChange={(event) =>
               setSyncScrollTargetMode(
                 event.target.value as SyncScrollTargetMode,
               )
             }
-            style={targetSelectStyle}
+            style={selectStyle}
           >
             <option value="auto">Auto</option>
             <option value="window">Window</option>
@@ -151,6 +158,6 @@ export default function ModeToggle({
           </select>
         </label>
       </div>
-    </div>
+    </>
   );
 }

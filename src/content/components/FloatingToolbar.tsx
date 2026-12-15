@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dragHandleStyle, minimizeButtonStyle, minimizedIconButtonStyle } from "./modeToggleStyles";
+import Icon from "./icons";
+import {
+  dragHandleStyle,
+  headerStyle,
+  iconButtonStyle,
+  minimizedIconButtonStyle,
+  minimizedStyle,
+  panelStyle,
+  titleStyle,
+  toolbarCss,
+} from "./modeToggleStyles";
 
 const Z_INDEX = 2147483647;
 
@@ -13,6 +23,7 @@ interface FloatingToolbarProps {
   onPositionChange: (pos: ToolbarPosition) => void;
   isMinimized: boolean;
   onMinimizedChange: (minimized: boolean) => void;
+  onClose: () => void;
   extensionIconUrl: string;
   children: React.ReactNode;
 }
@@ -22,6 +33,7 @@ export default function FloatingToolbar({
   onPositionChange,
   isMinimized,
   onMinimizedChange,
+  onClose,
   extensionIconUrl,
   children,
 }: FloatingToolbarProps) {
@@ -71,45 +83,21 @@ export default function FloatingToolbar({
     };
   }, [dragging, handlePointerMove, handlePointerUp]);
 
-  if (isMinimized) {
-    return (
-      <div
-        style={{
-          position: "fixed",
-          left: position.x,
-          top: position.y,
-          zIndex: Z_INDEX,
-          pointerEvents: "auto",
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "stretch",
-          gap: "0",
-        }}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onPointerDown={handlePointerDown}
-          style={{
-            ...dragHandleStyle,
-            cursor: dragging ? "grabbing" : "grab",
-          }}
-          title="Drag to move"
-          aria-label="Drag to move"
-        >
-          <span style={{ fontSize: "12px", lineHeight: 1 }}>⋮⋮</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => onMinimizedChange(false)}
-          style={minimizedIconButtonStyle}
-          title="Open mode selector"
-        >
-          <img src={extensionIconUrl} alt="" width={24} height={24} />
-        </button>
-      </div>
-    );
-  }
+  const dragHandle = (
+    <div
+      role="button"
+      tabIndex={0}
+      onPointerDown={handlePointerDown}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.preventDefault();
+      }}
+      style={{ ...dragHandleStyle, cursor: dragging ? "grabbing" : "grab" }}
+      title="Drag to move"
+      aria-label="Drag to move toolbar"
+    >
+      <Icon name="grip" size={14} />
+    </div>
+  );
 
   return (
     <div
@@ -119,40 +107,55 @@ export default function FloatingToolbar({
         top: position.y,
         zIndex: Z_INDEX,
         pointerEvents: "auto",
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: "0",
       }}
     >
-      <div
-        role="button"
-        tabIndex={0}
-        onPointerDown={handlePointerDown}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") e.preventDefault();
-        }}
-        style={{
-          ...dragHandleStyle,
-          cursor: dragging ? "grabbing" : "grab",
-        }}
-        title="Drag to move"
-        aria-label="Drag to move toolbar"
-      >
-        <span style={{ fontSize: "14px", lineHeight: 1 }}>⋮⋮</span>
-      </div>
-      <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", minWidth: 0 }}>
-        {children}
-        <button
-          type="button"
-          onClick={() => onMinimizedChange(true)}
-          style={minimizeButtonStyle}
-          title="Minimize"
-          aria-label="Minimize toolbar"
-        >
-          <span style={{ fontSize: "16px", lineHeight: 1 }}>−</span>
-        </button>
-      </div>
+      <style>{toolbarCss}</style>
+      {isMinimized ? (
+        <div style={minimizedStyle}>
+          {dragHandle}
+          <button
+            type="button"
+            className="xa-btn"
+            onClick={() => onMinimizedChange(false)}
+            style={minimizedIconButtonStyle}
+            title="Open toolbar"
+            aria-label="Open toolbar"
+          >
+            <img src={extensionIconUrl} alt="" width={22} height={22} />
+          </button>
+        </div>
+      ) : (
+        <div style={panelStyle}>
+          <div style={headerStyle}>
+            {dragHandle}
+            <div style={titleStyle}>
+              <img src={extensionIconUrl} alt="" width={16} height={16} />
+              Excalidraw Annotate
+            </div>
+            <button
+              type="button"
+              className="xa-btn"
+              onClick={() => onMinimizedChange(true)}
+              style={iconButtonStyle}
+              title="Minimize"
+              aria-label="Minimize toolbar"
+            >
+              <Icon name="minimize" size={14} />
+            </button>
+            <button
+              type="button"
+              className="xa-btn xa-btn--danger"
+              onClick={onClose}
+              style={iconButtonStyle}
+              title="Turn off (Alt+Shift+A)"
+              aria-label="Turn off overlay"
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+          {children}
+        </div>
+      )}
     </div>
   );
 }

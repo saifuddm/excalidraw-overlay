@@ -59,6 +59,11 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
 
     try {
       setIsCapturing(true);
+      // Let the browser repaint without the dimmed backdrop and hint so they
+      // don't end up in the screenshot.
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
       const response = (await chrome.runtime.sendMessage({
         type: "CAPTURE_VISIBLE_TAB",
         region: rect,
@@ -83,6 +88,34 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
     }
   };
 
+  const pillStyle: React.CSSProperties = {
+    position: "fixed",
+    left: "50%",
+    top: "16px",
+    transform: "translateX(-50%)",
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    padding: "8px 14px",
+    borderRadius: "999px",
+    background: "rgba(15, 17, 21, 0.92)",
+    border: "1px solid rgba(148, 163, 184, 0.18)",
+    boxShadow: "0 10px 30px -8px rgb(0 0 0 / 0.5)",
+    color: "#f8fafc",
+    fontSize: "12px",
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif",
+    pointerEvents: "none",
+    whiteSpace: "nowrap",
+  };
+  const kbdStyle: React.CSSProperties = {
+    padding: "1px 6px",
+    borderRadius: "4px",
+    border: "1px solid rgba(148, 163, 184, 0.3)",
+    color: "#94a3b8",
+    fontSize: "11px",
+    fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+  };
+
   return (
     <div
       onMouseDown={handleMouseDown}
@@ -94,7 +127,9 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
         zIndex: 2147483647,
         cursor: "crosshair",
         pointerEvents: "auto",
-        background: "rgba(17, 24, 39, 0.08)",
+        // While selecting, the selection's shadow dims everything around it.
+        background:
+          selectionRect || isCapturing ? "transparent" : "rgba(15, 17, 21, 0.35)",
       }}
     >
       {selectionRect && (
@@ -105,30 +140,38 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
             top: selectionRect.top,
             width: selectionRect.width,
             height: selectionRect.height,
-            border: "2px solid #4f46e5",
-            background: "rgba(79, 70, 229, 0.18)",
+            border: "2px solid #38bdf8",
+            borderRadius: "2px",
+            boxShadow: "0 0 0 100vmax rgba(15, 17, 21, 0.45)",
             boxSizing: "border-box",
             pointerEvents: "none",
           }}
-        />
-      )}
-      {isCapturing && (
-        <div
-          style={{
-            position: "fixed",
-            left: "50%",
-            top: "16px",
-            transform: "translateX(-50%)",
-            padding: "6px 10px",
-            borderRadius: "8px",
-            background: "rgba(17, 24, 39, 0.9)",
-            color: "#fff",
-            fontSize: "12px",
-            fontFamily: "system-ui, sans-serif",
-            pointerEvents: "none",
-          }}
         >
-          Capturing...
+          <span
+            style={{
+              position: "absolute",
+              right: 0,
+              top: "100%",
+              marginTop: "6px",
+              padding: "2px 6px",
+              borderRadius: "4px",
+              background: "#38bdf8",
+              color: "#0f1115",
+              fontSize: "11px",
+              fontWeight: 600,
+              fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {Math.round(selectionRect.width)} × {Math.round(selectionRect.height)}
+          </span>
+        </div>
+      )}
+      {!isCapturing && !selectionRect && (
+        <div style={pillStyle}>
+          Drag to select an area
+          <span style={kbdStyle}>Esc</span>
+          <span style={{ color: "#94a3b8" }}>to cancel</span>
         </div>
       )}
     </div>

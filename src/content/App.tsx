@@ -3,6 +3,7 @@ import CaptureSelection from "./components/CaptureSelection";
 import FloatingToolbar, { type ToolbarPosition } from "./components/FloatingToolbar";
 import Overlay from "./components/Overlay";
 import ModeToggle from "./components/ModeToggle";
+import { TOOLBAR_WIDTH } from "./components/modeToggleStyles";
 import { useMode } from "./hooks/useMode";
 import type {
   CaptureResult,
@@ -19,8 +20,8 @@ function getDefaultPosition(): ToolbarPosition {
   if (typeof window === "undefined")
     return { x: 12, y: 12 };
   return {
-    x: Math.max(0, window.innerWidth - 340),
-    y: 12,
+    x: Math.max(0, window.innerWidth - TOOLBAR_WIDTH - 16),
+    y: 16,
   };
 }
 
@@ -83,6 +84,7 @@ export default function App() {
         onPositionChange={setToolbarPosition}
         isMinimized={toolbarMinimized}
         onMinimizedChange={setToolbarMinimized}
+        onClose={() => setMode("off")}
         extensionIconUrl={extensionIconUrl}
       >
         <ModeToggle
