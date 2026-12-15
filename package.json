@@ -1,13 +1,15 @@
 {
-  "name": "excalidraw",
+  "name": "excalidraw-annotate",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "eslint .",
-    "preview": "vite preview"
+    "build:chrome": "vite build --outDir release/chrome --emptyOutDir",
+    "build:firefox": "vite build --mode firefox --outDir release/firefox --emptyOutDir",
+    "typecheck": "tsc -b",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
