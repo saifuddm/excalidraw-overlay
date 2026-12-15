@@ -26,3 +26,5 @@ dist-ssr
 # Pem
 dist.pem
 dist.crx
+# Amp orb portals
+.amp/portals/*

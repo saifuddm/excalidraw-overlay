@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: installs npm dependencies from the lockfile.
+# The orb image already ships Node and npm, and the repo pins no versions.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+echo "==> node $(node -v), npm $(npm -v)"
+
+# npm ci never rewrites package-lock.json, unlike npm install. With a warm
+# npm cache from the snapshot it takes a few seconds.
+echo "==> npm ci"
+start=$SECONDS
+npm ci --no-audit --no-fund --prefer-offline --loglevel=error
+echo "==> npm ci done in $((SECONDS - start))s"
