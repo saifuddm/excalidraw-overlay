@@ -124,13 +124,24 @@ export default function Overlay({
         excalidrawAPI={(api) => {
           excalidrawApiRef.current = api;
           if (externalApiRef) externalApiRef.current = api;
-          const ready = Boolean(api);
-          setIsApiReady(ready);
-          onApiReady?.(ready);
+          if (!api) return;
+          // Excalidraw applies initialData (including the scroll offset above)
+          // asynchronously after handing out the API. Report ready only after
+          // that first settled change, so scroll sync doesn't take the initial
+          // offset for a user pan and scroll the page by it.
+          const unsubscribe = api.onChange(() => {
+            unsubscribe();
+            setIsApiReady(true);
+            onApiReady?.(true);
+          });
         }}
         initialData={{
           appState: {
             viewBackgroundColor: "transparent",
+            // Start aligned with the page: scroll sync only applies deltas,
+            // so a canvas opened on a scrolled page must begin at its offset.
+            scrollX: -window.scrollX,
+            scrollY: -window.scrollY,
           },
           elements: [],
         }}
