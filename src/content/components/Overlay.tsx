@@ -114,6 +114,7 @@ export default function Overlay({
       <style>{`
         .excalidraw.excalidraw-modal-container {
           z-index: 2147483647 !important;
+          pointer-events: auto;
         }
         .excalidraw-overlay--browse {
           display: none !important;

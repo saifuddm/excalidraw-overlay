@@ -12,6 +12,9 @@ import type {
 } from "./types";
 import { saveScene, loadScene } from "./utils/sceneStorage";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+// Small enough for Vite to inline as a data URL, so the page needs no access
+// to extension resources (no web_accessible_resources entry).
+import extensionIconUrl from "../../icons/icon48.png";
 
 const STORAGE_KEY_POSITION = "excalidraw-annotate-toolbar-position";
 const STORAGE_KEY_MINIMIZED = "excalidraw-annotate-toolbar-minimized";
@@ -74,8 +77,6 @@ export default function App() {
   }, [setMode]);
 
   if (mode === "off") return null;
-
-  const extensionIconUrl = chrome.runtime.getURL("icons/icon48.png");
 
   return (
     <>
