@@ -14,6 +14,9 @@ export function useMode() {
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Ignore key events the page synthesizes; only the user drives the overlay.
+      if (!event.isTrusted) return;
+
       if (mode === "annotate" && event.code === "Space" && !isTypingTarget(event.target)) {
         event.preventDefault();
       }

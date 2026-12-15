@@ -30,6 +30,8 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
 
   const handleMouseDown: React.MouseEventHandler<HTMLDivElement> = (event) => {
     event.preventDefault();
+    // Only a real drag by the user may start a capture, never a page script.
+    if (!event.nativeEvent.isTrusted) return;
     setStart({ x: event.clientX, y: event.clientY });
     setCurrent({ x: event.clientX, y: event.clientY });
   };
@@ -43,7 +45,7 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
   const handleMouseUp: React.MouseEventHandler<HTMLDivElement> = async (
     event,
   ) => {
-    if (!start) return;
+    if (!start || !event.nativeEvent.isTrusted) return;
     event.preventDefault();
 
     const rect = normalizeRect(start.x, start.y, event.clientX, event.clientY);

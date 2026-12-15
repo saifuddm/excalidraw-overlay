@@ -1,8 +1,3 @@
-chrome.action.onClicked.addListener((tab) => {
-  if (!tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_EXTENSION" });
-});
-
 type CaptureRegion = {
   left: number;
   top: number;
@@ -77,11 +72,58 @@ async function loadExcalidrawFiles(
   return files;
 }
 
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+function isCaptureRegion(value: unknown): value is CaptureRegion {
+  const r = value as CaptureRegion | null;
+  return (
+    !!r &&
+    isFiniteNumber(r.left) &&
+    isFiniteNumber(r.top) &&
+    isFiniteNumber(r.width) &&
+    isFiniteNumber(r.height) &&
+    r.width > 0 &&
+    r.height > 0
+  );
+}
+
+function isFileRecord(value: unknown): value is ExcalidrawFileRecord {
+  const f = value as ExcalidrawFileRecord | null;
+  return (
+    !!f &&
+    typeof f.id === "string" &&
+    typeof f.mimeType === "string" &&
+    f.mimeType.startsWith("image/") &&
+    typeof f.dataURL === "string" &&
+    f.dataURL.startsWith("data:image/") &&
+    isFiniteNumber(f.created)
+  );
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Only this extension's own content scripts and pages may talk to us.
+  if (sender.id !== chrome.runtime.id) return false;
+
   if (message?.type === "CAPTURE_VISIBLE_TAB") {
+    const tab = sender.tab;
+    // Capture only from the overlay in the top frame of the active tab, and
+    // only that tab's own window, never whichever window has focus.
+    if (!tab?.active || tab.windowId == null || sender.frameId !== 0) {
+      sendResponse({ error: "Capture is only available in the active tab." });
+      return false;
+    }
+    if (!isCaptureRegion(message.region)) {
+      sendResponse({ error: "Invalid capture region." });
+      return false;
+    }
+    const viewport = message.viewport as CaptureViewport | undefined;
     handleCaptureVisibleTab(
-      message.region as CaptureRegion,
-      message.viewport as CaptureViewport | undefined
+      tab.windowId,
+      message.region,
+      isFiniteNumber(viewport?.width) && isFiniteNumber(viewport?.height)
+        ? viewport
+        : undefined
     )
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((error: unknown) => {
@@ -92,16 +134,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "GET_TAB_INFO") {
-    sendResponse({
-      url: sender.tab?.url ?? "",
-      title: sender.tab?.title ?? "",
-    });
-  }
-
   if (message?.type === "EXCALIDRAW_SAVE_FILES") {
-    const files = message.files as ExcalidrawFileRecord[];
-    saveExcalidrawFiles(files ?? [])
+    const files: unknown = message.files;
+    if (!Array.isArray(files) || !files.every(isFileRecord)) {
+      sendResponse({ success: false, error: "Invalid files payload." });
+      return false;
+    }
+    saveExcalidrawFiles(files)
       .then(() => sendResponse({ success: true }))
       .catch((err) => {
         console.error("Excalidraw save files failed:", err);
@@ -111,7 +150,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "EXCALIDRAW_LOAD_FILES") {
-    const fileIds = (message.fileIds as string[]) ?? [];
+    const fileIds: unknown = message.fileIds;
+    if (
+      !Array.isArray(fileIds) ||
+      !fileIds.every((id) => typeof id === "string")
+    ) {
+      sendResponse({ files: [] });
+      return false;
+    }
     loadExcalidrawFiles(fileIds)
       .then((files) => sendResponse({ files }))
       .catch((err) => {
@@ -121,15 +167,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  return true;
+  return false;
 });
 
 async function handleCaptureVisibleTab(
+  windowId: number,
   region: CaptureRegion,
   viewport: CaptureViewport | undefined
 ): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     chrome.tabs.captureVisibleTab(
+      windowId,
       {
         format: "png",
       },
