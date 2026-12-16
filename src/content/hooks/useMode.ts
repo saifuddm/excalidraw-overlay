@@ -5,7 +5,11 @@ export function useMode() {
   const [mode, setMode] = useState<Mode>("off");
 
   useEffect(() => {
-    const isTypingTarget = (target: EventTarget | null) => {
+    // Read the focused element instead of event.target: keys typed inside the
+    // overlay's shadow root reach this listener retargeted to the shadow host.
+    // shadowRoot.ts makes document.activeElement see into it.
+    const isTypingTarget = () => {
+      const target = document.activeElement;
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
       return (
@@ -14,7 +18,10 @@ export function useMode() {
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (mode === "annotate" && event.code === "Space" && !isTypingTarget(event.target)) {
+      // Pages can dispatch fake key events; only the user may drive the overlay.
+      if (!event.isTrusted) return;
+
+      if (mode === "annotate" && event.code === "Space" && !isTypingTarget()) {
         event.preventDefault();
       }
 
@@ -28,7 +35,7 @@ export function useMode() {
       if (
         event.altKey &&
         !event.shiftKey &&
-        !isTypingTarget(event.target)
+        !isTypingTarget()
       ) {
         if (event.code === "KeyB" && mode !== "off") {
           event.preventDefault();

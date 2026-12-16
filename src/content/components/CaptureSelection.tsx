@@ -28,7 +28,9 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
     return normalizeRect(start.x, start.y, current.x, current.y);
   }, [start, current]);
 
+  // Only a real drag may take a screenshot; pages can dispatch fake mouse events.
   const handleMouseDown: React.MouseEventHandler<HTMLDivElement> = (event) => {
+    if (!event.nativeEvent.isTrusted) return;
     event.preventDefault();
     setStart({ x: event.clientX, y: event.clientY });
     setCurrent({ x: event.clientX, y: event.clientY });
@@ -43,7 +45,7 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
   const handleMouseUp: React.MouseEventHandler<HTMLDivElement> = async (
     event,
   ) => {
-    if (!start) return;
+    if (!start || !event.nativeEvent.isTrusted) return;
     event.preventDefault();
 
     const rect = normalizeRect(start.x, start.y, event.clientX, event.clientY);

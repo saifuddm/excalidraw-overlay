@@ -10,8 +10,6 @@ import type {
 
 type ElementWithFileId = { type: string; fileId?: string | null };
 
-const STORAGE_KEY_SCENE = "excalidraw-annotate-scene";
-
 function getFileIdsFromElements(
   elements: readonly ElementWithFileId[],
 ): string[] {
@@ -36,23 +34,14 @@ export async function saveScene(
       .filter((f): f is BinaryFileData => f != null);
 
     const sceneJson = serializeAsJSON(elements, appState, {}, "local");
-    await new Promise<void>((resolve, reject) => {
-      chrome.storage.local.set({ [STORAGE_KEY_SCENE]: sceneJson }, () => {
-        if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-        else resolve();
-      });
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      chrome.runtime.sendMessage(
-        { type: "EXCALIDRAW_SAVE_FILES", files: filesToSave },
-        (response) => {
-          if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-          else if (response?.success === false) reject(new Error(response?.error));
-          else resolve();
-        },
-      );
-    });
+    // The background stores the scene under this tab's origin, so other
+    // sites can't load or overwrite it.
+    const response = (await chrome.runtime.sendMessage({
+      type: "EXCALIDRAW_SAVE_SCENE",
+      sceneJson,
+      files: filesToSave,
+    })) as { success?: boolean; error?: string } | undefined;
+    if (!response?.success) throw new Error(response?.error ?? "Save failed.");
     api.setToast({ message: "Saved" });
   } catch (err) {
     console.error("Failed to save scene:", err);
@@ -65,35 +54,25 @@ export async function loadScene(
 ): Promise<void> {
   if (!api) return;
   try {
-    const result = await new Promise<{ [key: string]: unknown }>(
-      (resolve, reject) => {
-        chrome.storage.local.get([STORAGE_KEY_SCENE], (res) => {
-          if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-          else resolve(res);
-        });
-      },
-    );
-    const sceneJson = result[STORAGE_KEY_SCENE];
-    if (typeof sceneJson !== "string") return;
+    const response = (await chrome.runtime.sendMessage({
+      type: "EXCALIDRAW_LOAD_SCENE",
+    })) as
+      | { sceneJson?: string | null; files?: BinaryFileData[]; error?: string }
+      | undefined;
+    if (response?.error) throw new Error(response.error);
+    const sceneJson = response?.sceneJson;
+    if (typeof sceneJson !== "string") {
+      api.setToast({ message: "Nothing saved on this site yet" });
+      return;
+    }
 
     const parsed = JSON.parse(sceneJson) as Parameters<typeof restore>[0];
     const restored = restore(parsed, null, null);
 
     api.resetScene();
 
-    const fileIds = getFileIdsFromElements(restored.elements);
-    if (fileIds.length > 0) {
-      const files = await new Promise<BinaryFileData[]>((resolve, reject) => {
-        chrome.runtime.sendMessage(
-          { type: "EXCALIDRAW_LOAD_FILES", fileIds },
-          (response) => {
-            if (chrome.runtime.lastError) reject(chrome.runtime.lastError);
-            else resolve(Array.isArray(response?.files) ? response.files : []);
-          },
-        );
-      });
-      if (files.length > 0) api.addFiles(files);
-    }
+    const files = Array.isArray(response?.files) ? response.files : [];
+    if (files.length > 0) api.addFiles(files);
 
     api.updateScene({
       elements: restored.elements,
