@@ -88,9 +88,7 @@ export default function ModeToggle({
             <button
               type="button"
               className="xa-btn"
-              onClick={(event) => {
-                if (event.nativeEvent.isTrusted) onSave();
-              }}
+              onClick={onSave}
               disabled={saveLoadDisabled}
               style={actionButtonStyle}
               title={`Save scene${saveLoadHint}`}
@@ -103,9 +101,7 @@ export default function ModeToggle({
             <button
               type="button"
               className="xa-btn"
-              onClick={(event) => {
-                if (event.nativeEvent.isTrusted) onLoad();
-              }}
+              onClick={onLoad}
               disabled={saveLoadDisabled}
               style={actionButtonStyle}
               title={`Load saved scene, replacing the canvas${saveLoadHint}`}

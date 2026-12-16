@@ -75,10 +75,6 @@ export function useScrollSync({
     const isEventInsideOverlay = (eventTarget: EventTarget | null) => {
       const overlayNode = overlayContainerRef.current;
       if (!overlayNode || !(eventTarget instanceof Node)) return false;
-      // Document listeners see events from inside the overlay's shadow root
-      // retargeted to its host.
-      const root = overlayNode.getRootNode();
-      if (root instanceof ShadowRoot && eventTarget === root.host) return true;
       return overlayNode.contains(eventTarget);
     };
     const getAutoPreferredTarget = () => {
