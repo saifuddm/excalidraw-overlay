@@ -1,104 +1,129 @@
-# Excalidraw Annotate (Chrome Extension)
+# Excalidraw Annotate
 
-Draw and annotate directly on top of any webpage using an Excalidraw-powered overlay.
+[![Latest release](https://img.shields.io/github/v/release/saifuddm/excalidraw-overlay?label=release)](https://github.com/saifuddm/excalidraw-overlay/releases/latest)
+[![CI](https://github.com/saifuddm/excalidraw-overlay/actions/workflows/ci.yml/badge.svg)](https://github.com/saifuddm/excalidraw-overlay/actions/workflows/ci.yml)
+![Chrome](https://img.shields.io/badge/Chrome-supported-4285F4?logo=googlechrome&logoColor=white)
+![Firefox](https://img.shields.io/badge/Firefox-140%2B-FF7139?logo=firefoxbrowser&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-![Excalidraw Annotate icon](icons/icon128.png)
+Draw, highlight, and clip screenshots on top of any webpage with an [Excalidraw](https://excalidraw.com) canvas, for Chrome and Firefox.
 
-## Demo
+![Annotating a docs page with Excalidraw Annotate](docs/media/hero.png)
 
-A short screen recording shows the overlay, mode toggles, and save/load flow:
+## Install
 
-![Excalidraw Overlay demo](documents/Excalidraw-Overlay.gif)
-**[Video Link](documents/Excalidraw-Overlay.mp4)**
+| Browser | Download | Then |
+| --- | --- | --- |
+| **Chrome**, Edge, Brave | [excalidraw-annotate-chrome.zip](https://github.com/saifuddm/excalidraw-overlay/releases/latest/download/excalidraw-annotate-chrome.zip) | Load it unpacked (steps below) |
+| **Firefox** 140+ | [excalidraw-annotate-firefox.xpi](https://github.com/saifuddm/excalidraw-overlay/releases/latest/download/excalidraw-annotate-firefox.xpi) | Click **Add** when Firefox asks |
 
+Every release, with notes, is on the [Releases page](https://github.com/saifuddm/excalidraw-overlay/releases).
 
-## What This Project Does
+### Chrome, Edge, Brave
 
-This extension injects a full-page Excalidraw canvas into the active tab so you can:
+1. Download and unzip `excalidraw-annotate-chrome.zip` into a folder you'll keep.
+2. Open `chrome://extensions` (or `edge://extensions`).
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and pick the unzipped folder.
+5. Pin **Excalidraw Annotate** from the puzzle-piece menu, open any website, and press `Alt + Shift + A`.
 
-- sketch over websites in place
-- temporarily browse the page without closing the annotation session
-- capture a selected on-screen region and insert it into the canvas
-- keep page scrolling and canvas panning synchronized while annotating
-- save and load your scene (elements + app state + images) so it persists across sessions and sites
+To update, unzip the new release over the same folder and click the reload icon on the extension's card.
 
-## High-Level Features
+### Firefox
 
-- **In-page Excalidraw overlay**: launches on top of any URL and supports normal Excalidraw drawing/editing actions.
-- **Mode-based workflow**: switch between browsing, annotating, and capture flow using quick toggles.
-- **Region capture to canvas**: drag-select a rectangular area of the visible tab and insert it as an image element with a border.
-- **Scroll sync option**: links page scroll and Excalidraw viewport movement for smoother context tracking.
-- **Save / Load**: one global scene stored in extension storage (scene JSON in `chrome.storage.local`, images in IndexedDB in the background). Save writes the current canvas; Load clears the canvas and restores the last saved scene. Works across all websites.
-- **Keyboard accessibility**: includes quick toggle shortcut and escape handling for fast transitions.
+Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by Mozilla, so it stays installed after a restart. If Firefox downloads the file instead of offering to install it, open `about:addons`, click the gear icon, choose **Install Add-on From File…**, and pick the `.xpi`.
 
-## Toggle Buttons Explained
+## What it does
 
-The floating toolbar appears at the top-right when the extension is active.
+![Demo: draw, browse with scroll sync, capture a region, save and load](docs/media/demo.gif)
 
-- **Browse**: hides the annotation layer so you can interact with the webpage normally while preserving your current drawing session.
-- **Annotate**: enables full interaction with Excalidraw (draw, move, edit, select).
-- **Capture**: starts region-selection mode; after you drag to select an area, the screenshot is inserted into the Excalidraw scene and mode returns to Annotate.
-- **× (close)**: turns the overlay off completely. The **−** button next to it collapses the toolbar into a small draggable icon.
-- **Save** / **Load**: (in Annotate mode) Save stores the current scene and images in extension storage; Load replaces the canvas with the last saved scene. One global scene shared across all tabs/sites.
-- **Sync scroll (switch)**: when enabled, scrolling the webpage and panning the Excalidraw viewport stay in sync (active during browse/annotate behavior).
-- **Scroll target (Auto/Window)**:
-  - `Auto` (recommended) syncs with the active scroll surface, including nested containers such as full-height chat panes using `overflow-y: auto`.
-  - `Window` forces legacy behavior and syncs only with document/window scrolling.
+[Watch the demo video (MP4)](docs/media/demo.mp4)
 
-## Keyboard Shortcuts
+- **Draw on any page** with the full Excalidraw toolset: shapes, arrows, hand-drawn text, highlighter.
+- **Keep browsing** without losing your drawing: Browse mode hides the canvas and gives you the page back.
+- **Capture a region** of the page and drop it into the canvas as an image with a red border.
+- **Sync scrolling** so your drawings stay pinned to the content, including in scrolling panes such as chat apps.
+- **Save and Load** one scene, images included, and bring it back on any site.
 
-- `Alt + Shift + A`: toggle extension on/off (from any page).
-- `Alt + B`: switch to Browse mode (when extension is on).
-- `Alt + A`: switch to Annotate mode (when extension is on).
-- `Alt + C`: switch to Capture mode (when extension is on).
-- `Esc` in Annotate mode: switch to Browse mode.
-- `Esc` in Capture mode: cancel capture and return to Annotate mode.
+## The toolbar
 
-## Tech Stack
+<img src="docs/media/toolbar.png" alt="The floating toolbar" width="288">
 
-- React + TypeScript
-- Vite
-- CRXJS (`@crxjs/vite-plugin`) for Chrome extension build/integration
-- Excalidraw (`@excalidraw/excalidraw`)
-- Manifest V3 service worker + content script architecture
+The toolbar floats at the top right while the overlay is on. Drag it by its handle.
 
-## Project Structure (Key Parts)
+- **Browse** hides the canvas so you can click, select, and scroll the page. Your drawing is kept.
+- **Annotate** turns the canvas on for drawing and editing.
+- **Capture** dims the page; drag a rectangle and the screenshot lands in the canvas, then you're back in Annotate.
+- **Save** stores the current scene and its images. **Load** replaces the canvas with the last save. There's one saved scene, shared across all sites.
+- **Sync scroll** keeps page scrolling and canvas panning together. **Scroll target** picks what to follow: `Auto` finds the scrolling area (nested panes included), `Window` follows only the page itself.
+- **−** shrinks the toolbar to a small draggable icon. **×** turns the overlay off.
 
-- `src/content/`: injected UI (toolbar, overlay, mode logic, capture selection, scene save/load via `sceneStorage.ts`)
-- `src/background/service-worker.ts`: extension action, tab capture, and Excalidraw file storage (IndexedDB under extension origin so saved images are shared across all sites)
-- `src/popup/`: popup with a button to toggle the overlay on the current tab, a shortcut list, and a link to the guide
-- `src/manifest.json`: extension permissions, icons, and entry points
+| Capture: drag to select | Capture: inserted into the canvas |
+| --- | --- |
+| ![Selecting a region in Capture mode](docs/media/capture-select.png) | ![The captured region in the canvas](docs/media/capture-result.png) |
 
-## Getting Started
+| Browse mode | Minimized toolbar |
+| --- | --- |
+| ![Browse mode with the page usable](docs/media/browse-mode.png) | ![Toolbar minimized to an icon](docs/media/minimized.png) |
 
-### 1) Install dependencies
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Alt + Shift + A` | Turn the overlay on or off |
+| `Alt + B` | Browse |
+| `Alt + A` | Annotate |
+| `Alt + C` | Capture |
+| `Esc` | In Annotate, switch to Browse. In Capture, cancel and go back to Annotate |
+
+The toolbar popup (click the extension icon) has a toggle button, the same shortcut list, and a link to the built-in usage guide.
+
+<img src="docs/media/popup.png" alt="Extension popup" width="280">
+
+## Privacy and permissions
+
+Your drawings and captures stay in your browser, and the extension collects no data. The only network traffic is Excalidraw downloading its hand-drawn fonts from the public [esm.sh](https://esm.sh) CDN the first time you use the overlay.
+
+- **Access to all sites** (`<all_urls>`) lets the overlay run on any page you choose to annotate, and lets Capture screenshot the visible tab.
+- **activeTab** lets the popup's toggle button reach the current tab.
+- **storage** keeps the toolbar position and your saved scene. Scene JSON lives in extension storage and images in the extension's own IndexedDB, never in the websites' storage.
+
+## Development
+
+Requires Node.js 20 or newer.
 
 ```bash
 npm install
+npm run dev            # Vite dev server with hot reload (Chrome)
+npm run lint
+npm run typecheck
+npm run build:chrome   # production build in release/chrome
+npm run build:firefox  # production build in release/firefox
 ```
 
-### 2) Build extension
+Load `release/chrome` with **Load unpacked** in `chrome://extensions`. For Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and pick `release/firefox/manifest.json`.
 
-```bash
-npm run build
-```
+Both builds come from one manifest, [`src/manifest.json`](src/manifest.json). It lists the background script as both `service_worker` (Chrome) and `scripts` (Firefox), and the build keeps the one each browser uses. The version comes from `package.json`.
 
-### 3) Load in Chrome
+Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidraw/excalidraw`](https://www.npmjs.com/package/@excalidraw/excalidraw).
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked**
-4. Select this project's build output directory (typically `dist/`)
+| Path | Contents |
+| --- | --- |
+| `src/content/` | The injected overlay: toolbar, modes, capture, scroll sync, save and load |
+| `src/background/service-worker.ts` | Tab capture and image storage |
+| `src/popup/` | The toolbar popup |
+| `src/options/guide.html` | The usage guide |
+| `docs/media/` | Screenshots and demo video |
 
-## Development Commands
+## Releasing
 
-- `npm run dev` - Vite development mode
-- `npm run build` - type-check and production build
-- `npm run lint` - ESLint checks
-- `npm run preview` - preview production build
+1. Set `"version"` in `package.json` (for example `0.2.0`) and commit.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
-## Permissions (Why They Exist)
+The [Release workflow](.github/workflows/release.yml) builds both browsers, checks the Firefox build with Mozilla's linter, and publishes a GitHub Release with the Chrome zip and the Firefox add-on attached.
 
-- `activeTab`: interact with the current tab when the user activates the extension.
-- `storage`: persist toolbar position, minimized state, and the saved Excalidraw scene (scene JSON in `chrome.storage.local`; images are stored in IndexedDB in the background under the extension origin).
-- `<all_urls>` host permission: allow content script injection across webpages.
+Firefox only installs add-ons signed by Mozilla. To sign automatically, create API credentials at [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/) and add them as repository secrets named `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. The add-on is signed for self-distribution and isn't listed on addons.mozilla.org. Without the secrets, the release attaches only an unsigned Firefox zip, which loads as a temporary add-on.
+
+## License
+
+[MIT](LICENSE). Excalidraw is MIT-licensed too.

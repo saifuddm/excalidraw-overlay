@@ -28,3 +28,7 @@ dist.pem
 dist.crx
 # Amp orb portals
 .amp/portals/*
+
+# Release builds
+release
+web-ext-artifacts

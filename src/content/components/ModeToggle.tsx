@@ -70,7 +70,7 @@ export default function ModeToggle({
               type="button"
               className="xa-btn"
               aria-pressed={isActive}
-              onClick={() => setMode(value)}
+              onClick={(e) => e.nativeEvent.isTrusted && setMode(value)}
               style={getModeButtonStyle(isActive)}
               title={`${label} (${shortcut})`}
             >
@@ -88,9 +88,7 @@ export default function ModeToggle({
             <button
               type="button"
               className="xa-btn"
-              onClick={(event) => {
-                if (event.nativeEvent.isTrusted) onSave();
-              }}
+              onClick={(e) => e.nativeEvent.isTrusted && onSave()}
               disabled={saveLoadDisabled}
               style={actionButtonStyle}
               title={`Save scene${saveLoadHint}`}
@@ -103,9 +101,7 @@ export default function ModeToggle({
             <button
               type="button"
               className="xa-btn"
-              onClick={(event) => {
-                if (event.nativeEvent.isTrusted) onLoad();
-              }}
+              onClick={(e) => e.nativeEvent.isTrusted && onLoad()}
               disabled={saveLoadDisabled}
               style={actionButtonStyle}
               title={`Load saved scene, replacing the canvas${saveLoadHint}`}

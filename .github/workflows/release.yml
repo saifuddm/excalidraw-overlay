@@ -1,0 +1,67 @@
+name: Release
+
+# Push a tag such as v0.2.0 (matching "version" in package.json) to publish
+# a GitHub Release with the Chrome zip and the Firefox add-on attached.
+# Asset names carry no version, so README links to releases/latest/download/
+# always point at the newest build.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+
+      - name: Check the tag matches package.json
+        run: |
+          expected="v$(node -p 'require("./package.json").version')"
+          if [ "$VERSION" != "$expected" ]; then
+            echo "::error::Tag $VERSION does not match package.json version $expected"
+            exit 1
+          fi
+
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build:chrome
+      - run: npm run build:firefox
+      - run: npx --yes web-ext@10 lint --source-dir release/firefox --self-hosted
+
+      - name: Package
+        run: |
+          mkdir -p artifacts
+          (cd release/chrome && zip -qr "../../artifacts/excalidraw-annotate-chrome.zip" .)
+          (cd release/firefox && zip -qr "../../artifacts/excalidraw-annotate-firefox-unsigned.zip" .)
+
+      # Mozilla signs the add-on for self-distribution (not listed on
+      # addons.mozilla.org). Needs AMO_JWT_ISSUER and AMO_JWT_SECRET secrets
+      # from https://addons.mozilla.org/developers/addon/api/key/.
+      # Without them the release ships only the unsigned Firefox zip.
+      - name: Sign Firefox add-on
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ]; then
+            echo "::warning::AMO_JWT_ISSUER is not set; skipping Firefox signing."
+            exit 0
+          fi
+          npx --yes web-ext@10 sign --source-dir release/firefox \
+            --channel unlisted --artifacts-dir web-ext-artifacts
+          cp web-ext-artifacts/*.xpi "artifacts/excalidraw-annotate-firefox.xpi"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" artifacts/* --title "$VERSION" --generate-notes --verify-tag

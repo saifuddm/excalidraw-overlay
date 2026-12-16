@@ -1,8 +1,3 @@
-chrome.action.onClicked.addListener((tab) => {
-  if (!tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_EXTENSION" });
-});
-
 type CaptureRegion = {
   left: number;
   top: number;
@@ -16,12 +11,7 @@ type CaptureViewport = {
 };
 
 const IDB_DATABASE_NAME = "excalidraw-annotate";
-// v1 kept one scene for every site in chrome.storage.local; v2 keys scenes and
-// their images by the page's origin.
-const IDB_VERSION = 2;
-const IDB_OBJECT_STORE_SCENES = "scenes";
 const IDB_OBJECT_STORE_FILES = "files";
-const LEGACY_STORAGE_KEY_SCENE = "excalidraw-annotate-scene";
 
 type ExcalidrawFileRecord = {
   id: string;
@@ -30,106 +20,110 @@ type ExcalidrawFileRecord = {
   created: number;
 };
 
-type SavedScene = {
-  sceneJson: string | null;
-  files: ExcalidrawFileRecord[];
-};
-
 function openExcalidrawIDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(IDB_DATABASE_NAME, IDB_VERSION);
+    const request = indexedDB.open(IDB_DATABASE_NAME, 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = () => {
       const db = request.result;
-      // Drop v1's global scene: its screenshots could come from any site.
-      if (db.objectStoreNames.contains(IDB_OBJECT_STORE_FILES)) {
-        db.deleteObjectStore(IDB_OBJECT_STORE_FILES);
+      if (!db.objectStoreNames.contains(IDB_OBJECT_STORE_FILES)) {
+        db.createObjectStore(IDB_OBJECT_STORE_FILES, { keyPath: "id" });
       }
-      chrome.storage.local.remove(LEGACY_STORAGE_KEY_SCENE);
-      db.createObjectStore(IDB_OBJECT_STORE_SCENES, { keyPath: "origin" });
-      db.createObjectStore(IDB_OBJECT_STORE_FILES, {
-        keyPath: ["origin", "id"],
-      });
     };
   });
 }
 
-// Every [origin, id] file key sorts between [origin] and [origin, []].
-function filesOfOrigin(origin: string) {
-  return IDBKeyRange.bound([origin], [origin, []]);
-}
-
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function saveScene(origin: string, scene: SavedScene): Promise<void> {
+async function saveExcalidrawFiles(
+  files: ExcalidrawFileRecord[],
+): Promise<void> {
   const db = await openExcalidrawIDB();
-  const tx = db.transaction(
-    [IDB_OBJECT_STORE_SCENES, IDB_OBJECT_STORE_FILES],
-    "readwrite",
-  );
-  tx.objectStore(IDB_OBJECT_STORE_SCENES).put({
-    origin,
-    sceneJson: scene.sceneJson,
-  });
-  const files = tx.objectStore(IDB_OBJECT_STORE_FILES);
-  files.delete(filesOfOrigin(origin));
-  for (const file of scene.files) {
-    files.put({ origin, id: file.id, file });
+  const tx = db.transaction(IDB_OBJECT_STORE_FILES, "readwrite");
+  const store = tx.objectStore(IDB_OBJECT_STORE_FILES);
+  store.clear();
+  for (const file of files) {
+    store.put(file);
   }
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
   });
   db.close();
 }
 
-async function loadScene(origin: string): Promise<SavedScene> {
+async function loadExcalidrawFiles(
+  fileIds: string[],
+): Promise<ExcalidrawFileRecord[]> {
   const db = await openExcalidrawIDB();
-  const tx = db.transaction(
-    [IDB_OBJECT_STORE_SCENES, IDB_OBJECT_STORE_FILES],
-    "readonly",
-  );
-  const [scene, files] = await Promise.all([
-    requestResult<{ sceneJson: string } | undefined>(
-      tx.objectStore(IDB_OBJECT_STORE_SCENES).get(origin),
-    ),
-    requestResult<{ file: ExcalidrawFileRecord }[]>(
-      tx.objectStore(IDB_OBJECT_STORE_FILES).getAll(filesOfOrigin(origin)),
-    ),
-  ]);
+  const tx = db.transaction(IDB_OBJECT_STORE_FILES, "readonly");
+  const store = tx.objectStore(IDB_OBJECT_STORE_FILES);
+  const files: ExcalidrawFileRecord[] = [];
+  for (const id of fileIds) {
+    const file = await new Promise<ExcalidrawFileRecord | undefined>(
+      (resolve, reject) => {
+        const req = store.get(id);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      },
+    );
+    if (file) files.push(file);
+  }
   db.close();
-  return {
-    sceneJson: scene?.sceneJson ?? null,
-    files: files.map((record) => record.file),
-  };
+  return files;
 }
 
-/**
- * The site a scene belongs to, taken from the tab that sent the message
- * rather than from the message, so one site can never name another's scene.
- */
-function getSceneOrigin(sender: chrome.runtime.MessageSender): string | null {
-  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.url) {
-    return null;
-  }
-  const url = new URL(sender.url);
-  // file: and other opaque-origin pages all report "null"; key them by URL so
-  // they don't share one scene.
-  return url.origin !== "null" ? url.origin : url.href.split("#")[0];
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+function isCaptureRegion(value: unknown): value is CaptureRegion {
+  const r = value as CaptureRegion | null;
+  return (
+    !!r &&
+    isFiniteNumber(r.left) &&
+    isFiniteNumber(r.top) &&
+    isFiniteNumber(r.width) &&
+    isFiniteNumber(r.height) &&
+    r.width > 0 &&
+    r.height > 0
+  );
+}
+
+function isFileRecord(value: unknown): value is ExcalidrawFileRecord {
+  const f = value as ExcalidrawFileRecord | null;
+  return (
+    !!f &&
+    typeof f.id === "string" &&
+    typeof f.mimeType === "string" &&
+    f.mimeType.startsWith("image/") &&
+    typeof f.dataURL === "string" &&
+    f.dataURL.startsWith("data:image/") &&
+    isFiniteNumber(f.created)
+  );
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Only this extension's own content scripts and pages may talk to us.
+  if (sender.id !== chrome.runtime.id) return false;
+
   if (message?.type === "CAPTURE_VISIBLE_TAB") {
+    const tab = sender.tab;
+    // Capture only from the overlay in the top frame of the active tab, and
+    // only that tab's own window, never whichever window has focus.
+    if (!tab?.active || tab.windowId == null || sender.frameId !== 0) {
+      sendResponse({ error: "Capture is only available in the active tab." });
+      return false;
+    }
+    if (!isCaptureRegion(message.region)) {
+      sendResponse({ error: "Invalid capture region." });
+      return false;
+    }
+    const viewport = message.viewport as CaptureViewport | undefined;
     handleCaptureVisibleTab(
-      message.region as CaptureRegion,
-      message.viewport as CaptureViewport | undefined
+      tab.windowId,
+      message.region,
+      isFiniteNumber(viewport?.width) && isFiniteNumber(viewport?.height)
+        ? viewport
+        : undefined
     )
       .then((dataUrl) => sendResponse({ dataUrl }))
       .catch((error: unknown) => {
@@ -140,55 +134,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "GET_TAB_INFO") {
-    sendResponse({
-      url: sender.tab?.url ?? "",
-      title: sender.tab?.title ?? "",
-    });
-  }
-
-  if (message?.type === "EXCALIDRAW_SAVE_SCENE") {
-    const origin = getSceneOrigin(sender);
-    if (!origin || typeof message.sceneJson !== "string") {
-      sendResponse({ success: false, error: "Can't save on this page." });
-      return;
+  if (message?.type === "EXCALIDRAW_SAVE_FILES") {
+    const files: unknown = message.files;
+    if (!Array.isArray(files) || !files.every(isFileRecord)) {
+      sendResponse({ success: false, error: "Invalid files payload." });
+      return false;
     }
-    saveScene(origin, {
-      sceneJson: message.sceneJson,
-      files: Array.isArray(message.files) ? message.files : [],
-    })
+    saveExcalidrawFiles(files)
       .then(() => sendResponse({ success: true }))
       .catch((err) => {
-        console.error("Excalidraw save scene failed:", err);
+        console.error("Excalidraw save files failed:", err);
         sendResponse({ success: false, error: String(err) });
       });
     return true;
   }
 
-  if (message?.type === "EXCALIDRAW_LOAD_SCENE") {
-    const origin = getSceneOrigin(sender);
-    if (!origin) {
-      sendResponse({ sceneJson: null, files: [] });
-      return;
+  if (message?.type === "EXCALIDRAW_LOAD_FILES") {
+    const fileIds: unknown = message.fileIds;
+    if (
+      !Array.isArray(fileIds) ||
+      !fileIds.every((id) => typeof id === "string")
+    ) {
+      sendResponse({ files: [] });
+      return false;
     }
-    loadScene(origin)
-      .then((scene) => sendResponse(scene))
+    loadExcalidrawFiles(fileIds)
+      .then((files) => sendResponse({ files }))
       .catch((err) => {
-        console.error("Excalidraw load scene failed:", err);
-        sendResponse({ error: String(err) });
+        console.error("Excalidraw load files failed:", err);
+        sendResponse({ files: [] });
       });
     return true;
   }
 
-  return true;
+  return false;
 });
 
 async function handleCaptureVisibleTab(
+  windowId: number,
   region: CaptureRegion,
   viewport: CaptureViewport | undefined
 ): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     chrome.tabs.captureVisibleTab(
+      windowId,
       {
         format: "png",
       },
