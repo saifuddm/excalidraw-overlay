@@ -1,79 +1,56 @@
-import { useEffect, useState } from "react";
-import type { Mode } from "../types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyInfo, Mode } from "../../shared/protocol";
+
+/** The mode an overlay shortcut switches to, or null for any other key. */
+function nextMode(mode: Mode, key: KeyInfo): Mode | null {
+  if (key.altKey && key.shiftKey && key.code === "KeyA") {
+    return mode === "off" ? "annotate" : "off";
+  }
+  if (mode === "off" || key.typing) return null;
+  if (key.altKey && !key.shiftKey) {
+    if (key.code === "KeyB") return "browse";
+    if (key.code === "KeyA") return "annotate";
+    if (key.code === "KeyC" && mode !== "capture") return "capture";
+  }
+  if (key.key === "Escape" && mode === "annotate") return "browse";
+  if (key.key === "Escape" && mode === "capture") return "annotate";
+  return null;
+}
 
 export function useMode() {
   const [mode, setMode] = useState<Mode>("off");
+  const modeRef = useRef(mode);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  // Also receives keys typed in the editor iframe, which the page never sees.
+  const handleKey = useCallback((key: KeyInfo) => {
+    const next = nextMode(modeRef.current, key);
+    if (next) setMode(next);
+    return next !== null;
+  }, []);
 
   useEffect(() => {
-    // Read the focused element instead of event.target: keys typed inside the
-    // overlay's shadow root reach this listener retargeted to the shadow host.
-    // shadowRoot.ts makes document.activeElement see into it.
-    const isTypingTarget = () => {
-      const target = document.activeElement;
-      if (!(target instanceof HTMLElement)) return false;
-      const tag = target.tagName;
-      return (
-        target.isContentEditable || tag === "INPUT" || tag === "TEXTAREA"
-      );
-    };
-
     const handleKeyDown = (event: KeyboardEvent) => {
       // Pages can dispatch fake key events; only the user may drive the overlay.
       if (!event.isTrusted) return;
-
-      if (mode === "annotate" && event.code === "Space" && !isTypingTarget()) {
-        event.preventDefault();
-      }
-
-      // Global toggle shortcut for opening/closing the overlay quickly.
-      if (event.altKey && event.shiftKey && event.code === "KeyA") {
-        setMode((prev) => (prev === "off" ? "annotate" : "off"));
-        return;
-      }
-
-      // Mode shortcuts (Alt+B Browse, Alt+A Annotate, Alt+C Capture).
-      if (
-        event.altKey &&
-        !event.shiftKey &&
-        !isTypingTarget()
-      ) {
-        if (event.code === "KeyB" && mode !== "off") {
-          event.preventDefault();
-          setMode("browse");
-          return;
-        }
-        if (event.code === "KeyA" && mode !== "off") {
-          event.preventDefault();
-          setMode("annotate");
-          return;
-        }
-        if (
-          event.code === "KeyC" &&
-          (mode === "annotate" || mode === "browse")
-        ) {
-          event.preventDefault();
-          setMode("capture");
-          return;
-        }
-      }
-
-      if (mode === "off") return;
-      if (event.key === "Escape" && mode === "annotate") {
-        setMode("browse");
-      }
-
-      if (event.key === "Escape" && mode === "capture") {
-        setMode("annotate");
-      }
+      const target = document.activeElement;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+      const handled = handleKey({
+        code: event.code,
+        key: event.key,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        typing,
+      });
+      if (handled && event.altKey) event.preventDefault();
     };
-
-
     document.addEventListener("keydown", handleKeyDown, true);
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
+  }, [handleKey]);
 
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [mode]);
-
-  return { mode, setMode };
+  return { mode, setMode, handleKey };
 }

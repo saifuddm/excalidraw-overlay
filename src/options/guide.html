@@ -99,31 +99,34 @@
       <h2>Quick start</h2>
       <ul>
         <li>Open any webpage.</li>
-        <li>Press <strong>Alt + Shift + A</strong> (or click the extension icon and choose <strong>Toggle overlay on this page</strong>) to open the overlay.</li>
-        <li>Use the top controls to switch mode and configure scroll sync.</li>
-        <li>Press <strong>Alt + Shift + A</strong> again to turn the overlay off.</li>
+        <li>Press <strong>Alt + Shift + A</strong> (or click the extension icon and choose <strong>Toggle overlay on this page</strong>) to start drawing.</li>
+        <li>Draw with the Excalidraw tools. Your drawings save automatically for this page.</li>
+        <li>Press <strong>Esc</strong> to go back to using the page. Your drawings stay visible on top of it.</li>
       </ul>
 
       <h2>Modes</h2>
       <p>The mode buttons in the in-page toolbar are:</p>
       <ul>
-        <li><strong>Annotate:</strong> Excalidraw is active and receives pointer input so you can draw and edit.</li>
-        <li><strong>Browse:</strong> The page becomes fully interactive again (the Excalidraw overlay is hidden in this mode).</li>
-        <li><strong>Capture:</strong> Lets you drag a region on the page to screenshot it and insert it into Excalidraw, then returns to <strong>Annotate</strong>.</li>
-        <li><strong>× (close):</strong> Turns the overlay off and removes the UI from the page. The <strong>−</strong> button collapses the toolbar into a small icon you can drag anywhere.</li>
+        <li><strong>Annotate:</strong> Excalidraw takes your mouse and keyboard so you can draw and edit. Scrolling still scrolls the page, and your drawings scroll with it. Style options appear when you select a drawing, and the controls hide while you draw.</li>
+        <li><strong>Browse:</strong> The page works normally and your drawings stay visible on top of it, attached to the content you drew them over.</li>
+        <li><strong>Capture:</strong> Drag over part of the page to screenshot it and insert it into your drawing, then you return to <strong>Annotate</strong>.</li>
+        <li><strong>× (close):</strong> Hides the toolbar and drawings on this page. They're still saved. The <strong>−</strong> button collapses the toolbar into a small icon you can drag anywhere.</li>
       </ul>
 
-      <h2>Save and Load</h2>
-      <p>
-        In <strong>Annotate</strong> mode, the toolbar shows <strong>Save</strong> and <strong>Load</strong> buttons.
-      </p>
+      <h2>Drawings stay with the page</h2>
       <ul>
-        <li><strong>Save</strong> stores the current scene (elements, app state, and any captured images) in the extension. The scene is <em>global</em>: one saved scene shared across all websites and tabs.</li>
-        <li><strong>Load</strong> clears the current canvas and restores the last saved scene. Use it on any page to get back your saved annotations and images.</li>
+        <li>Each drawing attaches to the part of the page under it, such as a heading, a paragraph or a chat message. When the page scrolls, reflows or loads more content, the drawing moves with it, including inside panes that scroll on their own.</li>
+        <li>A drawing can hang outside a scrolling pane, such as a note beside a sidebar link. When the content it marks scrolls out of the pane, the drawing is cut off at the pane's edge along with it.</li>
+        <li>Shapes you join with arrows move together.</li>
+        <li>If the content a drawing was attached to disappears, the drawing stays where it was drawn on the page.</li>
       </ul>
-      <p>
-        Scene data is kept in extension storage (scene JSON in Chrome storage; images in the extension’s IndexedDB so they persist across sites). Saving again overwrites the previous save.
-      </p>
+
+      <h2>Saving</h2>
+      <ul>
+        <li>Drawings save automatically as soon as you finish each one. There is no Save button.</li>
+        <li>Each page has its own drawings, by its address without the <code>#</code> part. Pages with drawings show them when you come back.</li>
+        <li>Everything is stored in the extension, on this computer. Websites can't read it.</li>
+      </ul>
 
       <h2>Shortcuts</h2>
       <ul>
@@ -135,39 +138,10 @@
         <li><strong>Esc</strong> in <strong>Capture</strong>: cancel capture and return to <strong>Annotate</strong>.</li>
       </ul>
 
-      <h2>Scroll sync and target selection</h2>
-      <p>
-        <strong>Sync scroll</strong> links webpage scroll and Excalidraw canvas panning so both stay aligned.
-        It is active in <strong>Annotate</strong> and <strong>Browse</strong> modes.
-      </p>
-      <ul>
-        <li><strong>Target: Auto</strong> dynamically chooses the most relevant scroll container based on where you interact.</li>
-        <li><strong>Target: Window</strong> always uses the main page scroll (`window`).</li>
-        <li><strong>Target: element:...</strong> locks sync to one detected scrollable element from the dropdown.</li>
-      </ul>
-      <p>
-        If a chosen element target is no longer available, sync gracefully falls back to <strong>Window</strong>
-        until that element can be detected again.
-      </p>
-      <p>
-        Practical tip: keep <strong>Auto</strong> for most pages with mixed scroll containers, and switch to
-        <strong>Window</strong> or a specific element when you want more predictable behavior.
-      </p>
-
-      <div class="tip danger">
-        <strong>Warning:</strong>
-        <p>
-          Closing the overlay with <strong>×</strong> hides the overlay and clears the in-memory scene for that tab.
-          Use <strong>Save</strong> before closing it if you want to keep your work.
-          <strong>Load</strong> replaces whatever is on the canvas with the last saved scene.
-        </p>
-      </div>
-
       <div class="tip">
         <strong>Tip:</strong>
         <p>
           Use <strong>Capture</strong> to grab part of the page first, then annotate on top of the inserted image.
-          Save your scene to keep drawings and captures across sessions and sites.
         </p>
       </div>
     </main>

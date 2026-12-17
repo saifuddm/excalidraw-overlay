@@ -9,3 +9,9 @@ This project is about a working excalidraw overlay on top of any website.
 
 ## Do not run commands:
 - npm run build
+## Surprises found so far:
+- `exportToCanvas` ignores `appState.exportScale` unless `maxWidthOrHeight` is set. Pass `getDimensions` to render at the screen's pixel density, or drawings come out half size on 2x displays.
+- `api.resetScene()` puts back Excalidraw's white background. Set `viewBackgroundColor: "transparent"` again after it, or the editor iframe covers the page.
+- The editor iframe's `color-scheme` must match its document's (`light`), or Chrome paints the frame opaque on dark pages.
+- Playwright's `deviceScaleFactor` emulation doesn't reach the editor iframe (an out-of-process extension frame): it renders at half width in Excalidraw's phone layout. Test 2x with Chrome's `--force-device-scale-factor=2` instead.
+- When a page has `html` overflow `visible`, `<body>`'s `overflow` applies to the viewport, so `<body>` doesn't clip even though its computed style says it does.

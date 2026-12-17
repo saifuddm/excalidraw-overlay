@@ -4,7 +4,8 @@ import { createOverlayMountPoint } from "./shadowRoot.ts";
 
 function init() {
   if (document.getElementById("excalidraw-annotate-root")) return;
-  createRoot(createOverlayMountPoint()).render(<App />);
+  const { host, shadowRoot, mountPoint } = createOverlayMountPoint();
+  createRoot(mountPoint).render(<App shadowRoot={shadowRoot} host={host} />);
 }
 
 if (document.readyState === "loading") {

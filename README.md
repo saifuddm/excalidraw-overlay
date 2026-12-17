@@ -17,33 +17,28 @@ A short screen recording shows the overlay, mode toggles, and save/load flow:
 This extension injects a full-page Excalidraw canvas into the active tab so you can:
 
 - sketch over websites in place
-- temporarily browse the page without closing the annotation session
+- keep using the page with your drawings still visible on top of it
 - capture a selected on-screen region and insert it into the canvas
-- keep page scrolling and canvas panning synchronized while annotating
-- save and load your scene (elements + app state + images) so it persists across sessions and sites
+- have drawings stay attached to the content you drew them over as the page scrolls or changes
+- come back to a page and find its drawings saved
 
 ## High-Level Features
 
 - **In-page Excalidraw overlay**: launches on top of any URL and supports normal Excalidraw drawing/editing actions.
 - **Mode-based workflow**: switch between browsing, annotating, and capture flow using quick toggles.
 - **Region capture to canvas**: drag-select a rectangular area of the visible tab and insert it as an image element with a border.
-- **Scroll sync option**: links page scroll and Excalidraw viewport movement for smoother context tracking.
-- **Save / Load**: one global scene stored in extension storage (scene JSON in `chrome.storage.local`, images in IndexedDB in the background). Save writes the current canvas; Load clears the canvas and restores the last saved scene. Works across all websites.
+- **Drawings attach to page content**: each drawing is anchored to the element under it and follows it through scrolling, reflow and nested scroll panes.
+- **Autosave per page**: each page address has its own drawings, saved after every edit and shown again when you return.
 - **Keyboard accessibility**: includes quick toggle shortcut and escape handling for fast transitions.
 
 ## Toggle Buttons Explained
 
 The floating toolbar appears at the top-right when the extension is active.
 
-- **Browse**: hides the annotation layer so you can interact with the webpage normally while preserving your current drawing session.
+- **Browse**: the page works normally, with your drawings shown on top of it.
 - **Annotate**: enables full interaction with Excalidraw (draw, move, edit, select).
 - **Capture**: starts region-selection mode; after you drag to select an area, the screenshot is inserted into the Excalidraw scene and mode returns to Annotate.
 - **× (close)**: turns the overlay off completely. The **−** button next to it collapses the toolbar into a small draggable icon.
-- **Save** / **Load**: (in Annotate mode) Save stores the current scene and images in extension storage; Load replaces the canvas with the last saved scene. One global scene shared across all tabs/sites.
-- **Sync scroll (switch)**: when enabled, scrolling the webpage and panning the Excalidraw viewport stay in sync (active during browse/annotate behavior).
-- **Scroll target (Auto/Window)**:
-  - `Auto` (recommended) syncs with the active scroll surface, including nested containers such as full-height chat panes using `overflow-y: auto`.
-  - `Window` forces legacy behavior and syncs only with document/window scrolling.
 
 ## Keyboard Shortcuts
 
@@ -64,8 +59,10 @@ The floating toolbar appears at the top-right when the extension is active.
 
 ## Project Structure (Key Parts)
 
-- `src/content/`: injected UI (toolbar, overlay, mode logic, capture selection, scene save/load via `sceneStorage.ts`)
-- `src/background/service-worker.ts`: extension action, tab capture, and Excalidraw file storage (IndexedDB under extension origin so saved images are shared across all sites)
+- `src/content/`: the content script: toolbar, mode logic, capture selection, anchoring (`anchors.ts`), the Browse layer (`browseLayer.ts`), and the bridge to the editor iframe (`editorBridge.ts`). It doesn't load Excalidraw.
+- `src/editor/`: the editor page, a transparent extension iframe that hosts Excalidraw, keeps its canvas pinned to page scroll, autosaves, and renders drawings for Browse
+- `src/shared/`: the message protocol between the content script and editor, and per-page storage (IndexedDB on the extension origin)
+- `src/background/service-worker.ts`: tab capture, the editor's connection token, and whether a page has drawings
 - `src/popup/`: popup with a button to toggle the overlay on the current tab, a shortcut list, and a link to the guide
 - `src/manifest.json`: extension permissions, icons, and entry points
 
@@ -100,5 +97,5 @@ npm run build
 ## Permissions (Why They Exist)
 
 - `activeTab`: interact with the current tab when the user activates the extension.
-- `storage`: persist toolbar position, minimized state, and the saved Excalidraw scene (scene JSON in `chrome.storage.local`; images are stored in IndexedDB in the background under the extension origin).
+- `storage`: persist toolbar position and minimized state, and hold the editor's connection token in session storage. Drawings live in the extension's IndexedDB.
 - `<all_urls>` host permission: allow content script injection across webpages.
