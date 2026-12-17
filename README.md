@@ -40,10 +40,10 @@ Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by
 [Watch the demo video (MP4)](docs/media/demo.mp4)
 
 - **Draw on any page** with the full Excalidraw toolset: shapes, arrows, hand-drawn text, highlighter.
-- **Keep browsing** without losing your drawing: Browse mode hides the canvas and gives you the page back.
+- **Keep browsing** with your drawings still visible: Browse mode gives you the page back and shows your drawings on top of it.
 - **Capture a region** of the page and drop it into the canvas as an image with a red border.
-- **Sync scrolling** so your drawings stay pinned to the content, including in scrolling panes such as chat apps.
-- **Save and Load** one scene, images included, and bring it back on any site.
+- **Drawings stay with the content** you drew them over, as the page scrolls, reflows or loads more, including in scrolling panes such as chat apps and docs sidebars.
+- **Autosave per page**: each page has its own drawings, saved as you go and shown again when you come back.
 
 ## The toolbar
 
@@ -51,11 +51,9 @@ Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by
 
 The toolbar floats at the top right while the overlay is on. Drag it by its handle.
 
-- **Browse** hides the canvas so you can click, select, and scroll the page. Your drawing is kept.
-- **Annotate** turns the canvas on for drawing and editing.
+- **Browse** gives you the page back to click, select and scroll, with your drawings shown on top.
+- **Annotate** turns the canvas on for drawing and editing. Scrolling still scrolls the page. Style options appear when you select a drawing, and the controls hide while you draw.
 - **Capture** dims the page; drag a rectangle and the screenshot lands in the canvas, then you're back in Annotate.
-- **Save** stores the current scene and its images. **Load** replaces the canvas with the last save. There's one saved scene, shared across all sites.
-- **Sync scroll** keeps page scrolling and canvas panning together. **Scroll target** picks what to follow: `Auto` finds the scrolling area (nested panes included), `Window` follows only the page itself.
 - **−** shrinks the toolbar to a small draggable icon. **×** turns the overlay off.
 
 | Capture: drag to select | Capture: inserted into the canvas |
@@ -86,7 +84,7 @@ Your drawings and captures stay in your browser, and the extension collects no d
 
 - **Access to all sites** (`<all_urls>`) lets the overlay run on any page you choose to annotate, and lets Capture screenshot the visible tab.
 - **activeTab** lets the popup's toggle button reach the current tab.
-- **storage** keeps the toolbar position and your saved scene. Scene JSON lives in extension storage and images in the extension's own IndexedDB, never in the websites' storage.
+- **storage** keeps the toolbar position. Your drawings and their images live in the extension's own IndexedDB, keyed by page, never in the websites' storage, and websites can't read them.
 
 ## Development
 
@@ -109,13 +107,17 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidra
 
 | Path | Contents |
 | --- | --- |
-| `src/content/` | The injected overlay: toolbar, modes, capture, scroll sync, save and load |
-| `src/background/service-worker.ts` | Tab capture and image storage |
+| `src/content/` | The content script: toolbar, modes, capture, anchoring drawings to page elements, the Browse layer, and the bridge to the editor. It doesn't load Excalidraw |
+| `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll, with autosave |
+| `src/shared/` | The message protocol and per-page storage |
+| `src/background/service-worker.ts` | Tab capture, the editor's connection token, and whether a page has drawings |
 | `src/popup/` | The toolbar popup |
 | `src/options/guide.html` | The usage guide |
 | `docs/media/` | Screenshots and demo video |
 
 ## Releasing
+
+> The CI and Release workflows are paused while the overlay is being rewritten; start them by hand from the Actions tab.
 
 1. Set `"version"` in `package.json` (for example `0.2.0`) and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.

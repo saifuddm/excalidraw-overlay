@@ -1,60 +1,49 @@
 import { useEffect, useRef, useState } from "react";
 import CaptureSelection from "./components/CaptureSelection";
 import FloatingToolbar, { type ToolbarPosition } from "./components/FloatingToolbar";
-import Overlay from "./components/Overlay";
 import ModeToggle from "./components/ModeToggle";
 import { TOOLBAR_WIDTH } from "./components/modeToggleStyles";
+import { createEditorBridge } from "./editorBridge";
 import { useMode } from "./hooks/useMode";
-import type {
-  CaptureResult,
-  ScrollableTargetOption,
-  SyncScrollTargetMode,
-} from "./types";
-import { saveScene, loadScene } from "./utils/sceneStorage";
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 // Small enough for Vite to inline as a data URL, so the page needs no access
-// to extension resources (no web_accessible_resources entry).
+// to extension resources for it.
 import extensionIconUrl from "../../icons/icon48.png";
 
 const STORAGE_KEY_POSITION = "excalidraw-annotate-toolbar-position";
 const STORAGE_KEY_MINIMIZED = "excalidraw-annotate-toolbar-minimized";
 
 function getDefaultPosition(): ToolbarPosition {
-  if (typeof window === "undefined")
-    return { x: 12, y: 12 };
   return {
     x: Math.max(0, window.innerWidth - TOOLBAR_WIDTH - 16),
     y: 16,
   };
 }
 
-export default function App() {
-  const { mode, setMode } = useMode();
-  const [syncScrollEnabled, setSyncScrollEnabled] = useState(true);
-  const [syncScrollTargetMode, setSyncScrollTargetMode] =
-    useState<SyncScrollTargetMode>("auto");
-  const [scrollableTargetOptions, setScrollableTargetOptions] = useState<
-    ScrollableTargetOption[]
-  >([]);
-  const [pendingCapture, setPendingCapture] = useState<CaptureResult | null>(
-    null,
-  );
+interface AppProps {
+  shadowRoot: ShadowRoot;
+  host: Element;
+}
+
+export default function App({ shadowRoot, host }: AppProps) {
+  const { mode, setMode, handleKey } = useMode();
   const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>(getDefaultPosition);
   const [toolbarMinimized, setToolbarMinimized] = useState(false);
-  const excalidrawApiRef = useRef<ExcalidrawImperativeAPI | null>(null);
-  const [excalidrawApiReady, setExcalidrawApiReady] = useState(false);
+  const bridgeRef = useRef<ReturnType<typeof createEditorBridge> | null>(null);
 
   useEffect(() => {
     chrome.storage.local.get([STORAGE_KEY_POSITION, STORAGE_KEY_MINIMIZED], (result) => {
-      if (result[STORAGE_KEY_POSITION] != null) {
-        const pos = result[STORAGE_KEY_POSITION] as ToolbarPosition;
-        if (typeof pos.x === "number" && typeof pos.y === "number")
-          setToolbarPosition(pos);
-      }
+      const pos = result[STORAGE_KEY_POSITION] as ToolbarPosition | undefined;
+      if (typeof pos?.x === "number" && typeof pos?.y === "number") setToolbarPosition(pos);
       if (result[STORAGE_KEY_MINIMIZED] != null)
         setToolbarMinimized(Boolean(result[STORAGE_KEY_MINIMIZED]));
     });
-  }, []);
+    // Pages with saved annotations show them on arrival.
+    void chrome.runtime
+      .sendMessage({ type: "PAGE_HAS_ANNOTATIONS" })
+      .then((has: boolean) => {
+        if (has) setMode((prev) => (prev === "off" ? "browse" : prev));
+      });
+  }, [setMode]);
 
   useEffect(() => {
     chrome.storage.local.set({ [STORAGE_KEY_POSITION]: toolbarPosition });
@@ -65,16 +54,21 @@ export default function App() {
   }, [toolbarMinimized]);
 
   useEffect(() => {
-    const listener: Parameters<
-      typeof chrome.runtime.onMessage.addListener
-    >[0] = (message) => {
+    const listener: Parameters<typeof chrome.runtime.onMessage.addListener>[0] = (message) => {
       if (message?.type !== "TOGGLE_EXTENSION") return;
       setMode((prev) => (prev === "off" ? "annotate" : "off"));
     };
-
     chrome.runtime.onMessage.addListener(listener);
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, [setMode]);
+
+  // The editor loads on first use and then stays, keeping its undo history.
+  useEffect(() => {
+    if (mode !== "off" && !bridgeRef.current) {
+      bridgeRef.current = createEditorBridge(shadowRoot, host, handleKey);
+    }
+    bridgeRef.current?.setMode(mode);
+  }, [mode, shadowRoot, host, handleKey]);
 
   if (mode === "off") return null;
 
@@ -88,35 +82,12 @@ export default function App() {
         onClose={() => setMode("off")}
         extensionIconUrl={extensionIconUrl}
       >
-        <ModeToggle
-          mode={mode}
-          setMode={setMode}
-          syncScrollEnabled={syncScrollEnabled}
-          setSyncScrollEnabled={setSyncScrollEnabled}
-          syncScrollTargetMode={syncScrollTargetMode}
-          setSyncScrollTargetMode={setSyncScrollTargetMode}
-          scrollableTargetOptions={scrollableTargetOptions}
-          onSave={() => saveScene(excalidrawApiRef.current)}
-          onLoad={() => loadScene(excalidrawApiRef.current)}
-          isSaveLoadDisabled={!excalidrawApiReady}
-        />
+        <ModeToggle mode={mode} setMode={setMode} />
       </FloatingToolbar>
-      <Overlay
-        mode={mode}
-        syncScrollEnabled={syncScrollEnabled}
-        syncScrollTargetMode={syncScrollTargetMode}
-        onScrollableTargetsChange={setScrollableTargetOptions}
-        pendingCapture={pendingCapture}
-        onCaptureInserted={() => setPendingCapture(null)}
-        excalidrawApiRef={excalidrawApiRef}
-        onApiReady={setExcalidrawApiReady}
-      />
       {mode === "capture" && (
         <CaptureSelection
           onDone={(result) => {
-            if (result) {
-              setPendingCapture(result);
-            }
+            if (result) bridgeRef.current?.capture(result.dataUrl, result.rect);
             setMode("annotate");
           }}
         />

@@ -18,7 +18,12 @@ export default defineConfig(({ mode }) => {
     // Vite's preload hints insert <link rel="modulepreload"> tags into the
     // host page, which would show pages our extension URL (in Firefox, the
     // per-install UUID). The extension loads its files locally, so skip them.
-    build: { modulePreload: false },
+    build: {
+      modulePreload: false,
+      // The editor page only appears in the manifest as a web-accessible
+      // resource, so it needs its own entry.
+      rollupOptions: { input: { editor: "src/editor/editor.html" } },
+    },
     plugins: [
       react(),
       crx({

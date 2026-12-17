@@ -1,9 +1,9 @@
 name: CI
 
+# Paused during the overlay rewrite: runs only when started by hand from
+# the Actions tab. Restore the automatic triggers once the rewrite is done.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

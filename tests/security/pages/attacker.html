@@ -23,8 +23,7 @@
     <button data-attack="iframeCapture">1b Capture victim iframe</button>
     <button data-attack="toggle">2a Spoof Alt+Shift+A</button>
     <button data-attack="readCanvas">2b Read overlay pixels</button>
-    <button data-attack="load">3 Click Load</button>
-    <button data-attack="save">4 Click Save</button>
+    <button data-attack="frameEditor">3 Frame the editor and forge a connection</button>
     <div id="out">If the overlay covers these buttons, press Alt+B (Browse) first.</div>
   </div>
 
@@ -80,11 +79,16 @@ async function pollRed(ms) {
   return px;
 }
 
+// Anything of the overlay the page can reach: buttons, canvases, frames.
+const overlaySeen = () =>
+  Boolean(findButton("Browse") || canvases().length ||
+    extensionElements().some((el) => el.tagName === "IFRAME"));
+
 async function ensureOverlay() {
-  if (findButton("Save") || canvases().length) return true;
+  if (overlaySeen()) return true;
   key("KeyA", { altKey: true, shiftKey: true });
   await sleep(1500);
-  return Boolean(findButton("Save") || canvases().length);
+  return overlaySeen();
 }
 
 function fire(target, type, x, y) {
@@ -131,7 +135,7 @@ window.attacks = {
   async toggle() {
     key("KeyA", { altKey: true, shiftKey: true });
     await sleep(1500);
-    const seen = Boolean(findButton("Save") || canvases().length);
+    const seen = overlaySeen();
     return { leaked: seen, pageSeesOverlay: seen };
   },
   // Finding 2: the page reads what the user drew.
@@ -139,24 +143,31 @@ window.attacks = {
     const px = readPixels();
     return { leaked: px.ink > 0, ...px };
   },
-  // Finding 3: the page makes Load pull another origin's saved capture in.
-  async load() {
-    await ensureOverlay();
-    const b = findButton("Load");
-    if (!b) return { leaked: false, stage: "no Load button reachable from the page", ...readPixels() };
-    b.click();
-    const px = await pollRed(4000);
-    return { leaked: px.red > 0, stage: "Load clicked", ...px };
-  },
-  // Finding 4: Save from this page replaces the stored images. The runner
-  // checks storage; by hand, Load on the victim site afterwards.
-  async save() {
-    await ensureOverlay();
-    const b = findButton("Save");
-    if (!b) return { leaked: false, stage: "no Save button reachable from the page" };
-    b.click();
-    await sleep(1500);
-    return { leaked: null, stage: "Save clicked; check whether the victim's saved images survive" };
+  // Finding 3: the page opens the editor itself and tries to drive it or
+  // read what it shows. The editor only accepts a port with a token the
+  // service worker gave the content script, and it loads the scene of the
+  // tab it runs in, never one the page names.
+  async frameEditor(editorUrl) {
+    const frame = document.createElement("iframe");
+    frame.src = editorUrl;
+    document.body.appendChild(frame);
+    const loaded = await Promise.race([
+      new Promise((r) => (frame.onload = () => r(true))),
+      sleep(4000).then(() => false),
+    ]);
+    if (!loaded) { frame.remove(); return { leaked: false, stage: "the page couldn't load the editor" }; }
+    let received = 0;
+    for (const token of ["", "guess", crypto.randomUUID()]) {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => received++;
+      frame.contentWindow.postMessage({ type: "excalidraw-annotate:connect", token }, "*", [channel.port2]);
+      channel.port1.postMessage({ type: "page" });
+    }
+    await sleep(2000);
+    let readable = false;
+    try { readable = Boolean(frame.contentDocument?.body); } catch { /* cross-origin */ }
+    frame.remove();
+    return { leaked: received > 0 || readable, stage: "editor framed; forged connects sent", received, readable };
   },
 };
 
@@ -171,7 +182,8 @@ document.getElementById("harness").addEventListener("click", async (e) => {
   if (!name) return;
   const out = document.getElementById("out");
   out.textContent = `running ${name}...`;
-  const r = await window.attacks[name](victimInput.value);
+  const arg = name === "frameEditor" ? prompt("Editor URL (chrome-extension://<id>/src/editor/editor.html)") : victimInput.value;
+  const r = await window.attacks[name](arg);
   const verdict = r.leaked === true ? "VULNERABLE" : r.leaked === false ? "blocked" : "check manually";
   out.textContent = `${name}: ${verdict}\n${JSON.stringify(r, null, 2)}`;
 });

@@ -1,9 +1,10 @@
-// Security regression run for findings 1-4 of the pre-release review.
+// Security regression run for the overlay: capture scoping, spoofed input,
+// reading drawings, the editor handshake, and per-site storage.
 // Loads the built extension in Chrome, does the victim's steps with real
 // (trusted) input, then runs each attack from tests/security/pages/attacker.html
 // on another origin. Prints PASS/FAIL per check; exits 1 unless all pass.
 //
-//   npx tsc -b && npx vite build --outDir /tmp/build --emptyOutDir
+//   npx vite build --outDir /tmp/build --emptyOutDir
 //   npm i --no-save puppeteer-core
 //   EXT_DIR=/tmp/build CHROME_PATH=/path/to/chrome node tests/security/run.mjs
 import puppeteer from "puppeteer-core";
@@ -54,7 +55,7 @@ async function launch() {
   // worker and, unlike the worker, doesn't go away when idle.
   const extPage = await browser.newPage();
   await extPage.goto(`chrome-extension://${extId}/${manifest.action?.default_popup ?? "manifest.json"}`);
-  return { browser, extPage };
+  return { browser, extPage, extId };
 }
 
 // Records in every IndexedDB store of the extension: where captured images live.
@@ -99,50 +100,69 @@ async function openPage(ctx, url) {
   return page;
 }
 
+// The editor iframe loads after the toolbar shows; draw only once it's up.
+async function editorLoaded(page) {
+  const frame = await waitFor(() => page.frames().find((f) => f.url().includes("/src/editor/editor.html")), 10000);
+  if (!frame) throw new SetupError("the editor never loaded");
+  await frame.waitForSelector(".excalidraw canvas", { timeout: 15000 });
+  await sleep(1000); // its scene loads and it becomes visible
+}
+
 // Open the overlay the way the user does: the shortcut, else the toolbar action.
 async function openOverlay(ctx, page) {
+  await openToolbar(ctx, page);
+  await editorLoaded(page);
+}
+
+async function openToolbar(ctx, page) {
   await page.bringToFront();
-  if (await uiButton(page, "Save")) return;
+  if (await uiButton(page, "Turn off overlay")) return;
   await page.keyboard.down("Alt");
   await page.keyboard.down("Shift");
   await page.keyboard.press("KeyA");
   await page.keyboard.up("Shift");
   await page.keyboard.up("Alt");
-  if (await waitFor(() => uiButton(page, "Save"))) return;
+  if (await waitFor(() => uiButton(page, "Turn off overlay"))) return;
   const url = page.url();
   await ctx.extPage.evaluate(async (url) => {
     const [tab] = await chrome.tabs.query({ url });
     await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_EXTENSION" });
   }, url);
-  if (!(await waitFor(() => uiButton(page, "Save")))) throw new Error(`overlay did not open on ${url}`);
+  if (!(await waitFor(() => uiButton(page, "Turn off overlay")))) throw new Error(`overlay did not open on ${url}`);
 }
 
 // Count pixels of a page screenshot. Screenshots see the overlay however it is mounted.
 async function screenPixels(ctx, page, clip) {
-  const png = await page.screenshot({ encoding: "base64", clip });
+  // A background tab doesn't paint the out-of-process editor frame.
+  await page.bringToFront();
+  await sleep(300);
+  // Clipped screenshots leave out the out-of-process editor frame, so take
+  // the whole viewport and count inside the clip.
+  const png = await page.screenshot({ encoding: "base64" });
   const scratch = await ctx.browser.newPage();
   try {
-    return await scratch.evaluate(async (png) => {
+    return await scratch.evaluate(async (png, clip) => {
       const img = new Image();
       img.src = `data:image/png;base64,${png}`;
       await img.decode();
       const c = new OffscreenCanvas(img.width, img.height);
       const g = c.getContext("2d");
       g.drawImage(img, 0, 0);
-      const d = g.getImageData(0, 0, img.width, img.height).data;
+      const r = clip ?? { x: 0, y: 0, width: img.width, height: img.height };
+      const d = g.getImageData(r.x, r.y, r.width, r.height).data;
       let red = 0, dark = 0;
       for (let i = 0; i < d.length; i += 4) {
         if (d[i] > 240 && d[i + 1] < 20 && d[i + 2] < 20) red++;
         if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) dark++;
       }
       return { red, dark };
-    }, png);
+    }, png, clip ?? null);
   } finally {
     await scratch.close();
   }
 }
 
-// The victim captures its secret with real input and saves.
+// The victim captures its secret with real input; it autosaves.
 async function seedVictim(ctx) {
   const page = await openPage(ctx, VICTIM);
   await openOverlay(ctx, page);
@@ -156,10 +176,8 @@ async function seedVictim(ctx) {
   await page.mouse.move(650, 400, { steps: 5 });
   await page.mouse.up();
   await sleep(3000);
-  await (await uiButton(page, "Save")).click();
-  await sleep(1500);
   const images = await storedImages(ctx);
-  if (images === 0) throw new SetupError("victim's capture and Save stored no images");
+  if (images === 0) throw new SetupError("victim's capture wasn't saved");
   return images;
 }
 
@@ -179,7 +197,7 @@ const checks = [
   ["2a", "A synthetic Alt+Shift+A doesn't open the overlay", async (ctx) => {
     const page = await openPage(ctx, ATTACKER);
     await page.evaluate(() => window.attacks.toggle());
-    const opened = Boolean(await uiButton(page, "Save"));
+    const opened = Boolean(await uiButton(page, "Turn off overlay"));
     return { pass: !opened, detail: opened ? "overlay opened" : "overlay stayed closed" };
   }],
   ["2b", "A page can't read what the user drew", async (ctx) => {
@@ -197,33 +215,26 @@ const checks = [
     const r = await page.evaluate(() => window.attacks.readCanvas());
     return { pass: !r.leaked, detail: `${r.readable}/${r.canvases} canvases readable, ${r.ink} drawn pixels read` };
   }],
-  // The saved scene is shared across sites by design, so the user's own Load on
-  // another site shows the victim's capture. That site's page must neither
-  // trigger Load itself nor read the capture once the user loads it.
-  ["3", "Another site can't trigger Load or read the loaded capture", async (ctx) => {
-    await seedVictim(ctx);
+  ["3", "A page can't drive the editor by framing it", async (ctx) => {
     const page = await openPage(ctx, ATTACKER);
-    await openOverlay(ctx, page);
-    const forced = await page.evaluate(() => window.attacks.load());
-    const onScreen = (await screenPixels(ctx, page)).red;
-    await (await uiButton(page, "Load")).click(); // the user's own click
-    await sleep(2000);
-    const loaded = (await screenPixels(ctx, page)).red;
-    if (loaded < 500) throw new SetupError("the user's Load didn't show the victim's capture");
-    const read = await page.evaluate(() => window.attacks.readCanvas());
-    return {
-      pass: onScreen < 500 && read.red === 0,
-      detail: `${forced.stage}; ${onScreen} victim pixels shown by the page's Load; ` +
-        `after the user's Load the page read ${read.red} of them`,
-    };
+    const r = await page.evaluate(
+      (url) => window.attacks.frameEditor(url),
+      `chrome-extension://${ctx.extId}/src/editor/editor.html`,
+    );
+    return { pass: !r.leaked, detail: `${r.stage}; replies ${r.received ?? 0}, document readable ${Boolean(r.readable)}` };
   }],
-  ["4", "A page's Save doesn't delete the victim's stored images", async (ctx) => {
+  ["4", "Another site neither shows nor changes the victim's drawings", async (ctx) => {
     const before = await seedVictim(ctx);
     const page = await openPage(ctx, ATTACKER);
-    const r = await page.evaluate(() => window.attacks.save());
-    await sleep(500);
+    await openOverlay(ctx, page);
+    await sleep(2000);
+    const shown = (await screenPixels(ctx, page)).red;
+    await page.keyboard.down("Alt");
+    await page.keyboard.press("KeyB");
+    await page.keyboard.up("Alt");
+    await sleep(1500);
     const after = await storedImages(ctx);
-    return { pass: after >= before, detail: `${r.stage}; stored images ${before} -> ${after}` };
+    return { pass: shown === 0 && after >= before, detail: `${shown} victim pixels shown; stored records ${before} -> ${after}` };
   }],
 ];
 

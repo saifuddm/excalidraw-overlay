@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Must match the iframe element's color-scheme, or Chrome paints the
+         frame opaque. -->
+    <meta name="color-scheme" content="light" />
+    <title>Excalidraw Annotate editor</title>
+    <style>
+      html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+
+      /* The canvas is pinned to the page: no zoom, pan, menu or library. */
+      .main-menu-trigger,
+      .zoom-actions,
+      .help-icon,
+      .HintViewer,
+      .default-sidebar-trigger,
+      .ToolIcon__lock,
+      .ToolIcon:has(input[data-testid="toolbar-hand"]),
+      .App-toolbar .App-toolbar__divider:first-of-type {
+        display: none !important;
+      }
+      /* Style options only while something is selected, so the left edge
+         of the page stays free for drawing. */
+      body:not(.has-selection) .App-menu__left {
+        display: none !important;
+      }
+      /* When the selection is near the left edge, show the style panel on
+         the right, below the extension's toolbar, so it never covers it. */
+      body.panel-right .App-menu__left {
+        position: fixed !important;
+        left: auto !important;
+        right: 16px !important;
+        top: 160px !important;
+        max-height: calc(100vh - 220px);
+      }
+      /* Get out of the way while drawing or dragging. */
+      body.gesturing .layer-ui__wrapper,
+      body.gesturing .App-menu__left {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

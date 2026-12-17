@@ -22,12 +22,10 @@ export const toolbarCss = `
   .xa-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1) !important; color: ${foreground} !important; }
   .xa-btn[aria-pressed="true"]:hover { background: ${accentSoft} !important; color: ${accent} !important; }
   .xa-btn--danger:hover { background: rgba(248, 113, 113, 0.16) !important; color: ${danger} !important; }
-  .xa-btn:focus-visible, .xa-select:focus-visible, .xa-switch:focus-visible {
+  .xa-btn:focus-visible {
     outline: 2px solid ${accent} !important; outline-offset: 1px;
   }
   .xa-btn:disabled { opacity: 0.4; cursor: not-allowed !important; }
-  .xa-select:hover { border-color: rgba(148, 163, 184, 0.4) !important; }
-  .xa-select option { background: #0f1115; color: ${foreground}; }
 `;
 
 export const panelStyle: CSSProperties = {
@@ -131,85 +129,6 @@ export const shortcutStyle: CSSProperties = {
   opacity: 0.7,
   fontFamily:
     'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
-};
-
-export const actionRowStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "1fr 1fr",
-  gap: "6px",
-};
-
-export const actionButtonStyle: CSSProperties = {
-  ...buttonReset,
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "6px",
-  padding: "7px 8px",
-  borderRadius: "8px",
-  background: surfaceRaised,
-  borderColor: border,
-  color: foreground,
-  fontWeight: 500,
-};
-
-export const settingsStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "8px",
-  paddingTop: "10px",
-  borderTop: `1px solid ${border}`,
-};
-
-export const settingRowStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "8px",
-  color: muted,
-};
-
-export function getSwitchStyle(isOn: boolean): CSSProperties {
-  return {
-    ...buttonReset,
-    position: "relative",
-    width: "30px",
-    height: "18px",
-    padding: 0,
-    flexShrink: 0,
-    borderRadius: "999px",
-    background: isOn ? accent : "rgba(148, 163, 184, 0.3)",
-    transition: "background 150ms ease",
-  };
-}
-
-export function getSwitchThumbStyle(isOn: boolean): CSSProperties {
-  return {
-    position: "absolute",
-    top: "2px",
-    left: isOn ? "14px" : "2px",
-    width: "12px",
-    height: "12px",
-    borderRadius: "999px",
-    background: isOn ? "#0f1115" : foreground,
-    transition: "left 150ms ease",
-  };
-}
-
-export const selectStyle: CSSProperties = {
-  boxSizing: "border-box",
-  minWidth: 0,
-  maxWidth: "170px",
-  margin: 0,
-  padding: "4px 8px",
-  font: "inherit",
-  fontSize: "12px",
-  color: foreground,
-  background: surfaceRaised,
-  border: `1px solid ${border}`,
-  borderRadius: "7px",
-  outline: "none",
-  cursor: "pointer",
 };
 
 export const minimizedStyle: CSSProperties = {

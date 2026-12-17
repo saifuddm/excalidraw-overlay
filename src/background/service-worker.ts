@@ -1,3 +1,6 @@
+import { countAnnotations, pageKey } from "../shared/pageStore";
+import { EDITOR_PATH } from "../shared/protocol";
+
 type CaptureRegion = {
   left: number;
   top: number;
@@ -10,66 +13,12 @@ type CaptureViewport = {
   height: number;
 };
 
-const IDB_DATABASE_NAME = "excalidraw-annotate";
-const IDB_OBJECT_STORE_FILES = "files";
+const tokenKey = (tabId: number) => `editor-token:${tabId}`;
 
-type ExcalidrawFileRecord = {
-  id: string;
-  mimeType: string;
-  dataURL: string;
-  created: number;
-};
-
-function openExcalidrawIDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(IDB_DATABASE_NAME, 1);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(IDB_OBJECT_STORE_FILES)) {
-        db.createObjectStore(IDB_OBJECT_STORE_FILES, { keyPath: "id" });
-      }
-    };
-  });
-}
-
-async function saveExcalidrawFiles(
-  files: ExcalidrawFileRecord[],
-): Promise<void> {
-  const db = await openExcalidrawIDB();
-  const tx = db.transaction(IDB_OBJECT_STORE_FILES, "readwrite");
-  const store = tx.objectStore(IDB_OBJECT_STORE_FILES);
-  store.clear();
-  for (const file of files) {
-    store.put(file);
-  }
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
-}
-
-async function loadExcalidrawFiles(
-  fileIds: string[],
-): Promise<ExcalidrawFileRecord[]> {
-  const db = await openExcalidrawIDB();
-  const tx = db.transaction(IDB_OBJECT_STORE_FILES, "readonly");
-  const store = tx.objectStore(IDB_OBJECT_STORE_FILES);
-  const files: ExcalidrawFileRecord[] = [];
-  for (const id of fileIds) {
-    const file = await new Promise<ExcalidrawFileRecord | undefined>(
-      (resolve, reject) => {
-        const req = store.get(id);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      },
-    );
-    if (file) files.push(file);
-  }
-  db.close();
-  return files;
+/** The tab whose top frame sent this message, or null for anyone else. */
+function pageTab(sender: chrome.runtime.MessageSender) {
+  if (sender.id !== chrome.runtime.id || sender.frameId !== 0) return null;
+  return sender.tab?.id != null && sender.tab.url ? sender.tab : null;
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -85,19 +34,6 @@ function isCaptureRegion(value: unknown): value is CaptureRegion {
     isFiniteNumber(r.height) &&
     r.width > 0 &&
     r.height > 0
-  );
-}
-
-function isFileRecord(value: unknown): value is ExcalidrawFileRecord {
-  const f = value as ExcalidrawFileRecord | null;
-  return (
-    !!f &&
-    typeof f.id === "string" &&
-    typeof f.mimeType === "string" &&
-    f.mimeType.startsWith("image/") &&
-    typeof f.dataURL === "string" &&
-    f.dataURL.startsWith("data:image/") &&
-    isFiniteNumber(f.created)
   );
 }
 
@@ -134,40 +70,58 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "EXCALIDRAW_SAVE_FILES") {
-    const files: unknown = message.files;
-    if (!Array.isArray(files) || !files.every(isFileRecord)) {
-      sendResponse({ success: false, error: "Invalid files payload." });
-      return false;
+  // The content script registers a token before it loads the editor iframe
+  // and hands it the token with its message port. The page can't read the
+  // token, so it can't connect to the editor in the content script's place.
+  if (message?.type === "EDITOR_TOKEN") {
+    const tab = pageTab(sender);
+    if (!tab || typeof message.token !== "string") {
+      sendResponse(false);
+      return;
     }
-    saveExcalidrawFiles(files)
-      .then(() => sendResponse({ success: true }))
-      .catch((err) => {
-        console.error("Excalidraw save files failed:", err);
-        sendResponse({ success: false, error: String(err) });
-      });
+    chrome.storage.session
+      .set({ [tokenKey(tab.id!)]: message.token })
+      .then(() => sendResponse(true));
     return true;
   }
 
-  if (message?.type === "EXCALIDRAW_LOAD_FILES") {
-    const fileIds: unknown = message.fileIds;
+  // The editor learns which page it annotates from its tab, not from the
+  // page, so one site can never open another's annotations.
+  if (message?.type === "EDITOR_HELLO") {
+    const tab = sender.tab;
     if (
-      !Array.isArray(fileIds) ||
-      !fileIds.every((id) => typeof id === "string")
+      sender.id !== chrome.runtime.id ||
+      !sender.url?.startsWith(chrome.runtime.getURL(EDITOR_PATH)) ||
+      tab?.id == null ||
+      !tab.url
     ) {
-      sendResponse({ files: [] });
-      return false;
+      sendResponse(undefined);
+      return;
     }
-    loadExcalidrawFiles(fileIds)
-      .then((files) => sendResponse({ files }))
-      .catch((err) => {
-        console.error("Excalidraw load files failed:", err);
-        sendResponse({ files: [] });
-      });
+    const key = tokenKey(tab.id);
+    chrome.storage.session.get(key).then((stored) => {
+      sendResponse({ url: pageKey(tab.url!), token: stored[key] });
+    });
+    return true;
+  }
+
+  if (message?.type === "PAGE_HAS_ANNOTATIONS") {
+    const tab = pageTab(sender);
+    if (!tab) {
+      sendResponse(false);
+      return;
+    }
+    countAnnotations(pageKey(tab.url!))
+      .then((count) => sendResponse(count > 0))
+      .catch(() => sendResponse(false));
     return true;
   }
 
   return false;
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void chrome.storage.session.remove(tokenKey(tabId));
 });
 
 async function handleCaptureVisibleTab(

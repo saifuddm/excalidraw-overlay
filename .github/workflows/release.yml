@@ -4,9 +4,10 @@ name: Release
 # a GitHub Release with the Chrome zip and the Firefox add-on attached.
 # Asset names carry no version, so README links to releases/latest/download/
 # always point at the newest build.
+# Paused during the overlay rewrite: runs only when started by hand from
+# the Actions tab. Restore the automatic triggers once the rewrite is done.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
