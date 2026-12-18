@@ -12,7 +12,13 @@ permissions:
   contents: write
 
 jobs:
+  # CI's build and test jobs: lint, typecheck, web-ext lint, e2e and
+  # security checks. Nothing publishes unless they pass.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: ci
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ github.ref_name }}
@@ -32,11 +38,8 @@ jobs:
             exit 1
           fi
 
-      - run: npm run lint
-      - run: npm run typecheck
       - run: npm run build:chrome
       - run: npm run build:firefox
-      - run: npx --yes web-ext@10 lint --source-dir release/firefox --self-hosted
 
       - name: Package
         run: |

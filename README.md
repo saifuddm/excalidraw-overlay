@@ -124,7 +124,7 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidra
 1. Set `"version"` in `package.json` (for example `0.2.0`) and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
-The [Release workflow](.github/workflows/release.yml) builds both browsers, checks the Firefox build with Mozilla's linter, and publishes a GitHub Release with the Chrome zip and the Firefox add-on attached.
+The [Release workflow](.github/workflows/release.yml) first runs the whole [CI workflow](.github/workflows/ci.yml), including the end-to-end and security tests, and publishes nothing if it fails. It then builds both browsers and publishes a GitHub Release with the Chrome zip and the Firefox add-on attached.
 
 Firefox only installs add-ons signed by Mozilla. To sign automatically, create API credentials at [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/) and add them as repository secrets named `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. The add-on is signed for self-distribution and isn't listed on addons.mozilla.org. Without the secrets, the release attaches only an unsigned Firefox zip, which loads as a temporary add-on.
 
