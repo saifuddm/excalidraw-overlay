@@ -185,10 +185,30 @@ function anchorEditedUnits() {
 
 // Saves run one at a time, so each sees which images the last one stored.
 let saving: Promise<void> = Promise.resolve();
+let saveFailed = false;
 
+/**
+ * Saves the scene, and warns until a save succeeds. A failed save leaves the
+ * scene dirty, so the next change or tab switch tries again.
+ */
 function save() {
   window.clearTimeout(saveTimer);
-  saving = saving.then(saveNow, saveNow);
+  saving = saving.then(saveNow).then(
+    () => {
+      if (!saveFailed || dirty) return;
+      saveFailed = false;
+      api?.setToast(null);
+    },
+    (error: unknown) => {
+      console.error("Excalidraw Annotate: save failed", error);
+      saveFailed = true;
+      api?.setToast({
+        message: "Couldn't save your drawings. Keep this tab open; they'll save again on your next change.",
+        closable: true,
+        duration: Infinity,
+      });
+    },
+  );
   return saving;
 }
 

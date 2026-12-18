@@ -123,3 +123,28 @@ test("moving a drawing and reloading at once keeps the move", async ({ page, ori
   expect(await darkRow(page, now.left + 450, now.left + 490, now.top + 25), "at the new position").toBeGreaterThan(20);
   expect(await darkRow(page, now.left + 50, now.left + 90, now.top + 25), "not the old one").toBe(0);
 });
+
+test("a failed autosave warns until a later save succeeds", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  const editor = await openOverlay(page);
+  // Writes fail, as on a full disk.
+  await editor.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    const flags = window as unknown as { failWrites: boolean };
+    flags.failWrites = true;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
+      if (args[1] === "readwrite" && flags.failWrites) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      return transaction.apply(this, args);
+    };
+  });
+  await drawRect(page, 400, 200, 560, 260);
+  const toast = editor.locator(".Toast");
+  await expect(toast, "warns that the drawing isn't saved").toContainText("Couldn't save");
+
+  await editor.evaluate(() => ((window as unknown as { failWrites: boolean }).failWrites = false));
+  await drawRect(page, 400, 320, 560, 380);
+  await expect(toast, "the next save clears the warning").toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => annotationCount(page), { message: "both drawings were saved" }).toBe(2);
+});
