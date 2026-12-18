@@ -120,6 +120,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
+// Version 0.1.0 kept one scene for every page, saved with a Save button.
+// It belongs to no page, so it can't move into per-page storage; drop it.
+// Removing what isn't there does nothing, so this runs on every install event.
+chrome.runtime.onInstalled.addListener(() => {
+  void chrome.storage.local.remove("excalidraw-annotate-scene");
+  indexedDB.deleteDatabase("excalidraw-annotate");
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   void chrome.storage.session.remove(tokenKey(tabId));
 });
