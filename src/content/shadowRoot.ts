@@ -15,6 +15,12 @@ export function createOverlayMountPoint() {
   host.style.zIndex = OVERLAY_Z_INDEX;
   host.style.pointerEvents = "none";
   document.documentElement.appendChild(host);
+  // Pages that re-render their whole document can drop the host. Put it
+  // back, like the Browse layer does; the editor bridge replaces the editor
+  // frame, which reloads when its host moves.
+  new MutationObserver(() => {
+    if (!host.isConnected) document.documentElement.appendChild(host);
+  }).observe(document.documentElement, { childList: true });
   const shadowRoot = host.attachShadow({ mode: "closed" });
 
   const mountPoint = document.createElement("div");

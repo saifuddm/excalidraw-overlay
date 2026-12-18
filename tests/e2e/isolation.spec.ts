@@ -62,3 +62,21 @@ test("the editor stays transparent on a dark page", async ({ page, origin }) => 
   // The page's dark background shows through, not Excalidraw's white.
   expect([...png.data.subarray(0, 3)].every((channel) => channel < 60), `rgb=${[...png.data.subarray(0, 3)]}`).toBe(true);
 });
+
+test("the overlay comes back when the page removes it", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  await drawRect(page, 400, 200, 560, 260);
+  await switchMode(page, "browse");
+  await expect.poll(() => annotationCount(page)).toBe(1);
+
+  // A page that re-renders its whole document.
+  await page.evaluate(() => document.documentElement.replaceChildren(document.head, document.body));
+  await sleep(2500);
+  await page.keyboard.press("Alt+A");
+  await editorShown(page);
+  await drawRect(page, 400, 320, 560, 380);
+  await switchMode(page, "browse");
+  await expect.poll(() => annotationCount(page), { message: "the saved drawing and the new one" }).toBe(2);
+});
