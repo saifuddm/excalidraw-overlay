@@ -18,6 +18,28 @@ function textOf(element: Element) {
   return text.replace(/\s+/g, " ").trim().slice(0, 64);
 }
 
+/**
+ * What tells an element apart from its neighbours: its text or, for an
+ * image or icon without text, its label or the path of its file. The path
+ * leaves out the query, which signed and cache-busting URLs change.
+ */
+function labelOf(element: Element) {
+  const text = textOf(element);
+  if (text) return text;
+  const label = ["alt", "aria-label", "title"]
+    .map((name) => element.getAttribute(name)?.replace(/\s+/g, " ").trim())
+    .find(Boolean);
+  if (label) return label.slice(0, 64);
+  const src = element.getAttribute("src");
+  if (!src) return "";
+  try {
+    const url = new URL(src, document.baseURI);
+    return /^https?:$/.test(url.protocol) ? url.pathname.slice(-64) : "";
+  } catch {
+    return "";
+  }
+}
+
 /** A path from the nearest ancestor with an id, or from the body. */
 function selectorFor(element: Element) {
   const segments: string[] = [];
@@ -54,10 +76,10 @@ export function createAnchor(bounds: UnitBounds): Anchor | null {
   const x = bounds.x + bounds.width / 2 - window.scrollX;
   const y = bounds.y + bounds.height / 2 - window.scrollY;
   let element = document.elementsFromPoint(x, y).find((hit) => !isOverlay(hit));
-  // Shapes with no text, such as chart bars, can't be told apart when the
-  // page re-renders them. Anchor to the nearest ancestor that can, like the
-  // chart itself, so the drawing keeps its spot on it.
-  while (element?.parentElement && !element.id && !textOf(element)) {
+  // Shapes with no text or label, such as chart bars, can't be told apart
+  // when the page re-renders them. Anchor to the nearest ancestor that can,
+  // like the chart itself, so the drawing keeps its spot on it.
+  while (element?.parentElement && !element.id && !labelOf(element)) {
     element = element.parentElement;
   }
   if (!element || element === document.body || element === document.documentElement) {
@@ -67,15 +89,15 @@ export function createAnchor(bounds: UnitBounds): Anchor | null {
   return {
     selector: selectorFor(element),
     tag: element.tagName,
-    text: textOf(element),
+    text: labelOf(element),
     dx: bounds.x - position.x,
     dy: bounds.y - position.y,
   };
 }
 
 /**
- * Finds an anchor's element by its path, checking its text. When the page
- * changed shape, falls back to the first element with the same tag and text.
+ * Finds an anchor's element by its path, checking its label. When the page
+ * changed shape, falls back to the first element with the same tag and label.
  */
 export function resolveAnchor(anchor: Anchor): Element | null {
   let element: Element | null = null;
@@ -84,14 +106,14 @@ export function resolveAnchor(anchor: Anchor): Element | null {
   } catch {
     // An id the page changed into an invalid selector.
   }
-  if (element && !isOverlay(element) && textOf(element) === anchor.text) {
+  if (element && !isOverlay(element) && labelOf(element) === anchor.text) {
     return element;
   }
   if (!anchor.text) return null;
   const candidates = document.getElementsByTagName(anchor.tag);
   for (let i = 0; i < candidates.length && i < 5000; i++) {
     const candidate = candidates[i];
-    if (!isOverlay(candidate) && textOf(candidate) === anchor.text) {
+    if (!isOverlay(candidate) && labelOf(candidate) === anchor.text) {
       return candidate;
     }
   }

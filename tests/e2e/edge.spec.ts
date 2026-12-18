@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { darkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, sleep, switchMode, test } from "./fixtures";
+import { PNG } from "pngjs";
+import { type Box, darkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, sleep, switchMode, test } from "./fixtures";
 
 async function open(page: Page, origin: string, mode: string) {
   await page.goto(`${origin}/edge.html?m=${mode}`);
@@ -55,6 +56,32 @@ test("a note on a text-free chart bar keeps its spot after the chart re-renders"
   const at = (y: number) => darkPixels(page, x + 10, y - 4, x + 40, y + 4);
   const kept = Math.max(await at(bar.top - 6 + shifted + 16), await at(chart.bottom - 130 - 6));
   expect(kept, `chart moved ${shifted.toFixed(0)}px`).toBeGreaterThan(10);
+});
+
+test("a note on a text-free photo follows it when the gallery reorders", async ({ page, origin }) => {
+  const photo = new PNG({ width: 1, height: 1 });
+  photo.data.set([191, 219, 254, 255]);
+  await page.route("**/photo/*.png", (route) =>
+    route.fulfill({ contentType: "image/png", body: PNG.sync.write(photo) }),
+  );
+  await page.goto(`${origin}/edge.html`);
+  await overlayReady(page);
+  await page.evaluate(() => document.getElementById("photos")!.scrollIntoView());
+  await openOverlay(page, { x: 1270, y: 700 });
+  const second = '#gallery img[src="photo/2.png"]';
+  const before = await rectOf(page, second);
+  await drawBackwards(page, before.left + 10, before.top + 10, before.right - 10, before.bottom - 10);
+  await switchMode(page, "browse");
+  await page.evaluate(() => {
+    const gallery = document.getElementById("gallery")!;
+    gallery.append(gallery.firstElementChild!);
+  });
+  await sleep(800);
+  const after = await rectOf(page, second);
+  expect(after.left, "the photo moved to the first slot").toBeLessThan(before.left);
+  const edge = (r: Box) => darkPixels(page, r.left + 25, r.top + 6, r.right - 25, r.top + 14);
+  expect(await edge(after), "on the photo").toBeGreaterThan(15);
+  expect(await edge(before), "not on the photo now in its old slot").toBe(0);
 });
 
 test("a drawing hanging out of a pane shows in full, and is cut once its row crosses the pane's top", async ({ page, origin }) => {

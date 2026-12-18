@@ -12,6 +12,8 @@
   #pane { margin-top: 30px; width: 260px; height: 220px; overflow-y: auto; border: 1px solid #999; }
   .row { margin: 10px; height: 50px; background: #fde68a; padding-left: 8px; line-height: 50px; }
   #chart { margin-top: 30px; display: block; }
+  #gallery { margin-top: 30px; display: flex; gap: 20px; }
+  #gallery img { display: block; width: 100px; height: 80px; }
   .spacer { height: 1600px; }
 </style>
 <script>
@@ -26,6 +28,13 @@
     <figure id="chartbox" style="margin:0">
       <figcaption>Revenue by quarter</figcaption>
       <svg id="chart" width="320" height="140"></svg>
+    </figure>
+    <!-- Photos without text; the test serves their files. -->
+    <figure id="photos" style="margin:0">
+      <figcaption>Photos</figcaption>
+      <div id="gallery">
+        <img src="photo/1.png"><img src="photo/2.png"><img src="photo/3.png"><img src="photo/4.png">
+      </div>
     </figure>
   </div>
   <div class="spacer"></div>

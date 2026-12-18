@@ -24,6 +24,8 @@ export interface Point {
 export interface Anchor {
   selector: string;
   tag: string;
+  // The element's text or, for an image or icon without any, its label or
+  // file path.
   text: string;
   dx: number;
   dy: number;
