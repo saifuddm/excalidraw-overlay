@@ -20,4 +20,13 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // Playwright fixtures take `{}` when they need no others, and call `use`,
+    // which isn't React's.
+    files: ['tests/**/*.ts', 'playwright.config.ts'],
+    rules: {
+      'no-empty-pattern': 'off',
+      'react-hooks/rules-of-hooks': 'off',
+    },
+  },
 ])

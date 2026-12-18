@@ -17,6 +17,8 @@ This project is about a working excalidraw overlay on top of any website.
 - `.github/workflows/release.yml` publishes the GitHub Release; the tag must match `package.json`'s version. It's manual-only for now (see below).
 
 ## Testing in a browser:
+- `npm run test:e2e` runs `tests/e2e` with Playwright against `release/chrome` (or `EXT_DIR`). Extensions load only with `channel: "chromium"`, not Playwright's default headless shell. `tests/sites` loads live sites, so it's a separate project that CI doesn't run.
+- A relaunch of an extension loaded with `--load-extension` keeps its storage but fires `onInstalled` with reason `install`, and `chrome.runtime.reload()` disables it. To test update code, bump the built manifest's version and relaunch the same profile.
 - agent-browser loads extensions only in a headed browser. In an orb, install `xvfb` first, and pass the extension option on every command, or the browser relaunches without it.
 - Page scripts share the DOM with the overlay, so treat any event the overlay acts on as hostile unless `event.isTrusted` is true.
 

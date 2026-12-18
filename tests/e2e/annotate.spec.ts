@@ -1,0 +1,121 @@
+import {
+  annotated,
+  annotationCount,
+  annotations,
+  darkRow,
+  drawRect,
+  expect,
+  openOverlay,
+  overlayReady,
+  rectOf,
+  sleep,
+  switchMode,
+  test,
+  type Box,
+} from "./fixtures";
+import type { Page } from "@playwright/test";
+
+/** Pushes #target down by inserting a 150px banner above it. */
+const insertBanner = (page: Page) =>
+  page.evaluate(() => {
+    const banner = document.createElement("div");
+    banner.style.cssText = "height:150px;background:#fecaca";
+    banner.textContent = "Inserted banner";
+    document.getElementById("slot")!.appendChild(banner);
+  });
+
+test("draws on the page, follows its scrolling and reflow, and shows in Browse", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await page.mouse.click(900, 650);
+  expect(page.frames(), "overlay is off until toggled").toHaveLength(1);
+
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  const draw = { x1: box.left + 30, y1: box.top + 25, x2: box.right - 30, y2: box.bottom - 25 };
+  await drawRect(page, draw.x1, draw.y1, draw.x2, draw.y2);
+  expect(await darkRow(page, draw.x1 + 40, draw.x2 - 40, draw.y1), "drawn on the transparent editor").toBeGreaterThan(20);
+
+  // Wheel over the editor scrolls the page, and the canvas follows.
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, 40);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40);
+  await expect
+    .poll(
+      async () =>
+        (await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1 - 40)) > 20 &&
+        (await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)) === 0,
+      { message: "rectangle moves with the page" },
+    )
+    .toBe(true);
+
+  // Browse draws it in the extension's own layer, 25px into #target.
+  const onTarget = async (t: Box) =>
+    (await darkRow(page, t.left + 50, t.left + 90, t.top + 25)) > 20 &&
+    (await darkRow(page, t.left + 50, t.left + 90, t.top + 50)) === 0;
+  await switchMode(page, "browse");
+  await expect.poll(() => annotated(page, "#target")).toBe(true);
+  expect(await onTarget(await rectOf(page, "#target")), "at the same offset on #target").toBe(true);
+  const [unit] = await annotations(page);
+  // The layer pads each annotation by 8px on every side.
+  expect(Math.abs(unit.right - unit.left - (draw.x2 - draw.x1 + 16)), "drawn at full size").toBeLessThanOrEqual(6);
+  expect(
+    await page.evaluate(() => {
+      const t = document.getElementById("target")!.getBoundingClientRect();
+      return document.elementFromPoint(t.left + 150, t.top + 60)?.id;
+    }),
+    "page is clickable through the overlay",
+  ).toBe("target");
+
+  // Content inserted above moves the annotation with #target.
+  await insertBanner(page);
+  await expect.poll(async () => onTarget(await rectOf(page, "#target")), { message: "follows reflow" }).toBe(true);
+  const moved = await rectOf(page, "#target");
+  expect(await darkRow(page, moved.left + 50, moved.left + 90, moved.top - 150 + 25)).toBe(0);
+
+  // Back in Annotate, the editor has moved the rectangle to the new spot.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await switchMode(page, "annotate");
+  const target = await rectOf(page, "#target");
+  expect(await darkRow(page, draw.x1 + 20, draw.x1 + 60, target.top + 25), "editor follows the anchor").toBeGreaterThan(20);
+  expect(await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)).toBe(0);
+});
+
+test("undo skips the moves that followed the page", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  await drawRect(page, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+
+  // Reflow while browsing, so the editor moves the rectangle on return.
+  await switchMode(page, "browse");
+  await insertBanner(page);
+  await sleep(400);
+  await switchMode(page, "annotate");
+  const target = await rectOf(page, "#target");
+  const msg = await rectOf(page, "#chat > div:nth-of-type(3)");
+  await drawRect(page, msg.left + 120, msg.top - 6, msg.right - 20, msg.bottom + 6);
+  const second = () => darkRow(page, msg.left + 140, msg.right - 40, msg.top - 6);
+  const first = () => darkRow(page, box.left + 70, box.right - 70, target.top + 25);
+  expect(await second()).toBeGreaterThan(20);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(second, { message: "undo removes the last drawing" }).toBe(0);
+  expect(await first(), "the moved rectangle stays where it followed the page").toBeGreaterThan(20);
+
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(second, { message: "redo restores it" }).toBeGreaterThan(20);
+});
+
+test("Escape in the editor switches to Browse", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  await drawRect(page, 400, 200, 560, 260);
+  await page.mouse.click(1000, 650);
+  // The first Escape clears the selection.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => annotationCount(page)).toBe(1);
+});

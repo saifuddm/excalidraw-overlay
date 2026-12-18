@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Overlay fixture</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #fff; color: #111; }
+  h1 { margin: 20px 320px; }
+  .box { width: 300px; height: 120px; background: #dbeafe; margin: 30px 320px; display: flex; align-items: center; justify-content: center; }
+  #chat { margin: 30px 320px; width: 320px; height: 300px; overflow-y: auto; border: 1px solid #999; background: #f8fafc; }
+  .msg { margin: 12px; height: 60px; background: #fde68a; display: flex; align-items: center; padding-left: 10px; }
+  .spacer { height: 2400px; margin: 0 60px; background: linear-gradient(#fff, #e5e7eb); }
+  .bodyclip, .bodyclip body { height: 100%; }
+  .bodyclip body { overflow-x: hidden; }
+  .bodyclip #fixedbar { display: flex !important; }
+  .dark { color-scheme: dark; }
+  .dark body { background: #111827; color: #eee; }
+  .dark .spacer { background: #1f2937; }
+</style>
+<script>
+  if (location.search.includes("bodyclip")) {
+    // A common pattern: <body>'s overflow applies to the viewport.
+    document.documentElement.classList.add("bodyclip");
+  }
+  if (location.search.includes("dark")) {
+    document.documentElement.classList.add("dark");
+  }
+</script>
+</head>
+<body>
+  <h1>Overlay fixture</h1>
+  <div id="slot"></div>
+  <div class="box" id="target">Target box</div>
+  <div id="chat"></div>
+  <div id="flex" style="display:flex;justify-content:flex-end;margin:20px 320px;width:600px"><div id="flexkid" style="width:200px;height:60px;background:#bbf7d0">Flex child</div></div>
+  <div class="box" id="deep" style="margin-top:300px">Deep box</div>
+  <div id="fixedwrap" style="overflow:hidden;height:0"><div id="fixedbar" style="display:none;position:fixed;bottom:10px;left:700px;width:300px;height:50px;background:#e9d5ff">Fixed bar</div></div>
+  <div class="spacer"></div>
+  <script>
+    const chat = document.getElementById("chat");
+    for (let i = 1; i <= 20; i++) {
+      const msg = document.createElement("div");
+      msg.className = "msg";
+      msg.textContent = "Message " + i;
+      chat.appendChild(msg);
+    }
+  </script>
+</body>
+</html>

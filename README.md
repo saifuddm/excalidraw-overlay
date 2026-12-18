@@ -97,7 +97,11 @@ npm run lint
 npm run typecheck
 npm run build:chrome   # production build in release/chrome
 npm run build:firefox  # production build in release/firefox
+npm run test:e2e       # builds release/chrome, then runs the Playwright tests in tests/e2e
+npm run test:sites     # the same checks on live sites; run by hand, not in CI
 ```
+
+The tests need Playwright's Chromium once: `npx playwright install chromium`.
 
 Load `release/chrome` with **Load unpacked** in `chrome://extensions`. For Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and pick `release/firefox/manifest.json`.
 

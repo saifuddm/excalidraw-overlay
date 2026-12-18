@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Edge cases</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #fff; color: #111; }
+  .zoom { zoom: 1.25; }
+  .scaled body { transform: scale(0.8); transform-origin: 0 0; }
+  #wrap { margin: 40px 360px; }
+  #target { width: 300px; height: 100px; background: #dbeafe; display: flex; align-items: center; justify-content: center; }
+  #pane { margin-top: 30px; width: 260px; height: 220px; overflow-y: auto; border: 1px solid #999; }
+  .row { margin: 10px; height: 50px; background: #fde68a; padding-left: 8px; line-height: 50px; }
+  #chart { margin-top: 30px; display: block; }
+  .spacer { height: 1600px; }
+</style>
+<script>
+  const mode = new URLSearchParams(location.search).get("m");
+  if (mode) document.documentElement.classList.add(mode);
+</script>
+</head>
+<body>
+  <div id="wrap">
+    <div id="target">Target box</div>
+    <div id="pane"></div>
+    <figure id="chartbox" style="margin:0">
+      <figcaption>Revenue by quarter</figcaption>
+      <svg id="chart" width="320" height="140"></svg>
+    </figure>
+  </div>
+  <div class="spacer"></div>
+  <script>
+    const pane = document.getElementById("pane");
+    for (let i = 1; i <= 12; i++) {
+      const row = document.createElement("div");
+      row.className = "row"; row.textContent = "Row " + i; pane.appendChild(row);
+    }
+    // Bars without text; re-rendering replaces them in another order.
+    window.renderChart = (values) => {
+      const svg = document.getElementById("chart");
+      svg.innerHTML = "";
+      values.forEach((v, i) => {
+        const r = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        r.setAttribute("x", 10 + i * 70); r.setAttribute("y", 140 - v);
+        r.setAttribute("width", 50); r.setAttribute("height", v);
+        r.setAttribute("fill", "#93c5fd"); svg.appendChild(r);
+      });
+    };
+    renderChart([40, 90, 130, 60]);
+  </script>
+</body>
+</html>

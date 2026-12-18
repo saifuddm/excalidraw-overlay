@@ -1,0 +1,202 @@
+import { test as base, chromium, type BrowserContext, type CDPSession, type Frame, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+
+const EXT_DIR = path.resolve(process.env.EXT_DIR ?? "release/chrome");
+const PAGES = path.join(import.meta.dirname, "pages");
+
+export { expect } from "@playwright/test";
+
+/**
+ * `origin` serves tests/e2e/pages. `context` is a fresh Chromium profile with
+ * the extension loaded, since Playwright can only load extensions into a
+ * persistent context.
+ */
+export const test = base.extend<{ context: BrowserContext; page: Page }, { origin: string }>({
+  origin: [
+    async ({}, use) => {
+      const server = http.createServer((req, res) => {
+        const file = path.join(PAGES, path.basename(new URL(req.url!, "http://x").pathname));
+        if (!fs.existsSync(file)) return void res.writeHead(404).end();
+        res.writeHead(200, { "content-type": "text/html" }).end(fs.readFileSync(file));
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      await use(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      server.close();
+    },
+    { scope: "worker" },
+  ],
+  context: async ({}, use, testInfo) => {
+    if (!fs.existsSync(path.join(EXT_DIR, "manifest.json"))) {
+      throw new Error(`No built extension in ${EXT_DIR}. Run npm run build:chrome or set EXT_DIR.`);
+    }
+    const context = await chromium.launchPersistentContext(testInfo.outputPath("profile"), {
+      // Chromium's new headless mode; the headless shell can't load extensions.
+      channel: "chromium",
+      viewport: { width: 1280, height: 720 },
+      args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`],
+    });
+    await use(context);
+    await context.close();
+  },
+  page: async ({ context }, use, testInfo) => {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await use(page);
+    if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+      await testInfo.attach("failure", { body: await page.screenshot(), contentType: "image/png" });
+    }
+  },
+});
+
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export const rectOf = (page: Page, selector: string): Promise<Box> =>
+  page.evaluate((s) => {
+    const r = document.querySelector(s)!.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }, selector);
+
+/** Waits for the content script to add its host to the page. */
+export async function overlayReady(page: Page) {
+  await page.waitForFunction(() => document.getElementById("excalidraw-annotate-root"));
+  await sleep(500);
+}
+
+/** The editor frame, once it has loaded Excalidraw. */
+export async function editorFrame(page: Page): Promise<Frame> {
+  for (let i = 0; i < 100; i++) {
+    const frame = page.frames().find((f) => f.url().includes("src/editor/editor.html"));
+    if (frame) {
+      await frame.waitForSelector(".excalidraw canvas", { timeout: 15_000 });
+      return frame;
+    }
+    await sleep(100);
+  }
+  throw new Error("editor iframe never loaded");
+}
+
+/** Waits until the editor has loaded the page's scene and is shown for input. */
+export async function editorShown(page: Page): Promise<Frame> {
+  const frame = await editorFrame(page);
+  const element = await frame.frameElement();
+  for (let i = 0; i < 100; i++) {
+    if ((await element.evaluate((e) => getComputedStyle(e as Element).visibility)) === "visible") return frame;
+    await sleep(100);
+  }
+  throw new Error("editor never became visible");
+}
+
+/** Focuses the page by clicking an empty spot, then turns the overlay on. */
+export async function openOverlay(page: Page, at = { x: 900, y: 650 }) {
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.press("Alt+Shift+A");
+  return editorShown(page);
+}
+
+export async function drag(page: Page, x1: number, y1: number, x2: number, y2: number) {
+  await page.mouse.move(x1, y1);
+  await page.mouse.down();
+  await page.mouse.move((x1 + x2) / 2, (y1 + y2) / 2, { steps: 5 });
+  await page.mouse.move(x2, y2, { steps: 5 });
+  await page.mouse.up();
+}
+
+/** Draws a rectangle from one corner to the other and lets it settle. */
+export async function drawRect(page: Page, x1: number, y1: number, x2: number, y2: number) {
+  await page.keyboard.press("r");
+  await drag(page, x1, y1, x2, y2);
+  await sleep(800);
+}
+
+/** Switches mode with its shortcut and lets the editor and layer settle. */
+export async function switchMode(page: Page, mode: "browse" | "annotate") {
+  await page.keyboard.press(mode === "browse" ? "Alt+B" : "Alt+A");
+  await sleep(800);
+}
+
+/** Stroke-coloured pixels in a rectangle of the viewport. */
+export async function darkPixels(page: Page, x1: number, y1: number, x2: number, y2: number) {
+  const { width, height } = page.viewportSize()!;
+  const left = Math.max(0, Math.round(x1));
+  const top = Math.max(0, Math.round(y1));
+  const right = Math.min(width, Math.round(x2));
+  const bottom = Math.min(height, Math.round(y2));
+  if (right <= left || bottom <= top) return 0;
+  const png = PNG.sync.read(
+    await page.screenshot({ clip: { x: left, y: top, width: right - left, height: bottom - top } }),
+  );
+  let count = 0;
+  for (let i = 0; i < png.data.length; i += 4) {
+    if (png.data[i] < 90 && png.data[i + 1] < 90 && png.data[i + 2] < 90) count++;
+  }
+  return count;
+}
+
+/** Stroke-coloured pixels in an 8px band around a horizontal line. */
+export const darkRow = (page: Page, x1: number, x2: number, y: number) =>
+  darkPixels(page, x1, y - 4, x2, y + 4);
+
+// The Browse layer lives in a closed shadow root, which only the debugging
+// protocol can see into.
+const sessions = new WeakMap<Page, CDPSession>();
+
+interface CdpNode {
+  nodeId: number;
+  nodeName: string;
+  attributes?: string[];
+  children?: CdpNode[];
+  shadowRoots?: CdpNode[];
+}
+
+/**
+ * The Browse layer's annotations: one canvas each, with its viewport box and
+ * whether a pane clips it.
+ */
+export async function annotations(page: Page): Promise<(Box & { visible: boolean; clipped: boolean })[]> {
+  let cdp = sessions.get(page);
+  if (!cdp) {
+    cdp = await page.context().newCDPSession(page);
+    sessions.set(page, cdp);
+  }
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  const canvases: CdpNode[] = [];
+  const walk = (node: CdpNode) => {
+    if (node.nodeName === "CANVAS" && node.attributes?.includes("data-unit")) canvases.push(node);
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child);
+  };
+  walk(root as CdpNode);
+  const boxes = [];
+  for (const node of canvases) {
+    const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";
+    const clipped = style.includes("inset(");
+    try {
+      const { model } = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId });
+      const [x1, y1, x2, , , y3] = model.border;
+      boxes.push({ left: x1, top: y1, right: x2, bottom: y3, visible: true, clipped });
+    } catch {
+      // A hidden canvas has no box.
+      boxes.push({ left: 0, top: 0, right: 0, bottom: 0, visible: false, clipped });
+    }
+  }
+  return boxes;
+}
+
+export const annotationCount = async (page: Page) => (await annotations(page)).length;
+
+/** Whether a visible annotation overlaps an element. */
+export async function annotated(page: Page, selector: string) {
+  const r = await rectOf(page, selector);
+  return (await annotations(page)).some(
+    (b) => b.visible && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top,
+  );
+}
