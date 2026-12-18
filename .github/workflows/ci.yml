@@ -1,9 +1,9 @@
 name: CI
 
-# Paused during the overlay rewrite: runs only when started by hand from
-# the Actions tab. Restore the automatic triggers once the rewrite is done.
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -24,3 +24,26 @@ jobs:
       - run: npm run build:firefox
       - name: Lint Firefox build with web-ext
         run: npx --yes web-ext@10 lint --source-dir release/firefox --self-hosted
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Builds release/chrome, which the security checks reuse.
+      - run: npm run test:e2e
+      - name: Security checks
+        run: |
+          npm i --no-save puppeteer-core
+          CHROME_PATH="$(node -p 'require("playwright").chromium.executablePath()')" \
+            EXT_DIR=release/chrome node tests/security/run.mjs
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: playwright-results
+          path: test-results

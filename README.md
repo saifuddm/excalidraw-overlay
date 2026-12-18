@@ -121,8 +121,6 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidra
 
 ## Releasing
 
-> The CI and Release workflows are paused while the overlay is being rewritten; start them by hand from the Actions tab.
-
 1. Set `"version"` in `package.json` (for example `0.2.0`) and commit.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 

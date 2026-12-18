@@ -14,7 +14,8 @@ This project is about a working excalidraw overlay on top of any website.
 - Build with `npm run build:chrome` or `npm run build:firefox`; they write to `release/`, not `dist/`. `npm run typecheck` and `npm run lint` check the source.
 - One manifest, `src/manifest.json`, serves both browsers. `vite.config.ts` takes the version from `package.json` and keeps `browser_specific_settings` only in the Firefox build. Keep both `service_worker` and `scripts` under `background`: crxjs's Firefox target reads `scripts[0]` and crashes without it.
 - TypeScript is pinned to 6.x because typescript-eslint doesn't support TypeScript 7 yet (its peer range is `<6.1.0`).
-- `.github/workflows/release.yml` publishes the GitHub Release; the tag must match `package.json`'s version. It's manual-only for now (see below).
+- `.github/workflows/release.yml` publishes the GitHub Release; the tag must match `package.json`'s version.
+- `.github/workflows/ci.yml` builds and lints on every push to `main` and every pull request, and its `test` job runs `npm run test:e2e` and `tests/security/run.mjs` against Playwright's Chromium.
 
 ## Testing in a browser:
 - `npm run test:e2e` runs `tests/e2e` with Playwright against `release/chrome` (or `EXT_DIR`). Extensions load only with `channel: "chromium"`, not Playwright's default headless shell. `tests/sites` loads live sites, so it's a separate project that CI doesn't run.
@@ -27,7 +28,6 @@ This project is about a working excalidraw overlay on top of any website.
 - The content script talks to the editor over a `MessagePort` that the editor accepts only with a token from the service worker. The editor learns its page URL from the worker, never from the page.
 - Browse mode draws every annotation in one extension-owned layer under `<html>`. Never insert anything next to page content: it breaks the page's selectors, frameworks and editable text.
 - Don't import CSS into the content script without `?inline`: crxjs would add it to the manifest and inject it into every page.
-- The CI and release workflows run only when started by hand (`workflow_dispatch`) until the rewrite is finished.
 
 ## Surprises found so far:
 - `exportToCanvas` ignores `appState.exportScale` unless `maxWidthOrHeight` is set. Pass `getDimensions` to render at the screen's pixel density, or drawings come out half size on 2x displays.
