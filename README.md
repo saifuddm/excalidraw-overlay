@@ -33,9 +33,11 @@ To update, unzip the new release over the same folder and click the reload icon 
 
 Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by Mozilla, so it stays installed after a restart. If Firefox downloads the file instead of offering to install it, open `about:addons`, click the gear icon, choose **Install Add-on From File…**, and pick the `.xpi`.
 
+Firefox lets you turn off an add-on's access to websites. If the toolbar doesn't appear, click the extension icon and then **Allow on all websites**, or turn on site access in the add-on's **Permissions** tab in `about:addons`, then reload the page.
+
 ## What it does
 
-![Demo: draw, browse with scroll sync, capture a region, save and load](docs/media/demo.gif)
+![Demo: draw on a page, browse it with the drawings in place, capture a region, and reload to see everything come back](docs/media/demo.gif)
 
 [Watch the demo video (MP4)](docs/media/demo.mp4)
 
@@ -62,7 +64,7 @@ One bar floats at the top center while the overlay is on. Drag it by its handle.
 
 | Browse mode | Minimized toolbar |
 | --- | --- |
-| ![Browse mode with the page usable](docs/media/browse-mode.png) | ![Toolbar minimized to an icon](docs/media/minimized.png) |
+| ![Browse mode: page text selected, with the drawings still on the page](docs/media/browse-mode.png) | ![Toolbar minimized to an icon](docs/media/minimized.png) |
 
 ## Keyboard shortcuts
 
