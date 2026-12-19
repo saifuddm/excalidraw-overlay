@@ -123,8 +123,9 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidra
 
 ## Releasing
 
-1. Set `"version"` in `package.json` (for example `0.2.0`) and commit.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+1. Set the version with `npm version 0.2.0 --no-git-tag-version`, which also updates `package-lock.json`.
+2. Write the release notes in `docs/releases/v0.2.0.md`. Without that file, the release lists only merged pull requests.
+3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
 The [Release workflow](.github/workflows/release.yml) first runs the whole [CI workflow](.github/workflows/ci.yml), including the end-to-end and security tests, and publishes nothing if it fails. It then builds both browsers and publishes a GitHub Release with the Chrome zip and the Firefox add-on attached.
 

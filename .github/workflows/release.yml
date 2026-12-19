@@ -64,7 +64,12 @@ jobs:
             --channel unlisted --artifacts-dir web-ext-artifacts
           cp web-ext-artifacts/*.xpi "artifacts/excalidraw-annotate-firefox.xpi"
 
+      # Uses docs/releases/<tag>.md as the notes when it exists, since
+      # generated notes list only pull requests.
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$VERSION" artifacts/* --title "$VERSION" --generate-notes --verify-tag
+        run: |
+          notes=(--generate-notes)
+          if [ -f "docs/releases/$VERSION.md" ]; then notes=(--notes-file "docs/releases/$VERSION.md"); fi
+          gh release create "$VERSION" artifacts/* --title "$VERSION" "${notes[@]}" --verify-tag
