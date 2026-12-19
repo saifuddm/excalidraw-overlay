@@ -22,8 +22,11 @@ import {
   type Mode,
   type Point,
   type RenderedUnit,
+  STROKE_COLORS,
   type ToEditor,
   type ToPage,
+  type Tool,
+  TOOLS,
   type UnitBounds,
 } from "../shared/protocol";
 import { buildCaptureGroupElements, createCaptureFileData } from "./captureUtils";
@@ -51,6 +54,10 @@ let renderId = 0;
 let savedFileIds = new Set<string>();
 let saveTimer = 0;
 let anchorTimer = 0;
+// The pen color, kept across page loads, which reset Excalidraw's state.
+let strokeColor = STROKE_COLORS[0].value;
+// What the toolbar last heard, so it hears only changes.
+let reportedStyle = "";
 
 const post = (message: ToPage, transfer: Transferable[] = []) =>
   port?.postMessage(message, transfer);
@@ -322,8 +329,8 @@ async function loadCurrentPage() {
   savedFileIds = new Set(saved?.files.map((file) => file.id) ?? []);
   api!.updateScene({
     elements: restored?.elements ?? [],
-    // resetScene restores the default white background.
-    appState: { viewBackgroundColor: "transparent" },
+    // resetScene restores the default white background and black pen.
+    appState: { viewBackgroundColor: "transparent", currentItemStrokeColor: strokeColor },
     captureUpdate: CaptureUpdateAction.NEVER,
   });
   api!.history.clear();
@@ -343,6 +350,32 @@ function handleMessage(message: ToEditor) {
   switch (message.type) {
     case "page":
       void loadCurrentPage();
+      return;
+    case "tool":
+      api?.setActiveTool({ type: message.tool });
+      return;
+    case "color": {
+      // Before Excalidraw is up, the page load applies it.
+      strokeColor = message.color;
+      if (!api) return;
+      const { selectedElementIds } = api.getAppState();
+      const recolor = Object.keys(selectedElementIds).length > 0;
+      api.updateScene({
+        elements: recolor
+          ? api.getSceneElementsIncludingDeleted().map((element) =>
+              selectedElementIds[element.id]
+                ? newElementWith(element, { strokeColor: message.color })
+                : element,
+            )
+          : undefined,
+        appState: { currentItemStrokeColor: message.color },
+        captureUpdate: recolor ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER,
+      });
+      return;
+    }
+    case "history":
+      // The API has no undo, but Excalidraw's hidden buttons still work.
+      document.querySelector<HTMLButtonElement>(`[data-testid="button-${message.action}"]`)?.click();
       return;
     case "mode":
       if (mode === "annotate" && message.mode !== "annotate") {
@@ -453,9 +486,10 @@ createRoot(document.getElementById("root")!).render(
   <Excalidraw
     excalidrawAPI={(instance) => {
       api = instance;
-      resolveApi();
     }}
-    initialData={{ appState: { viewBackgroundColor: "transparent" } }}
+    initialData={{
+      appState: { viewBackgroundColor: "transparent", currentItemStrokeColor: strokeColor },
+    }}
     // The iframe holds nothing else, so shortcuts work wherever focus is.
     handleKeyboardGlobally
     UIOptions={{
@@ -469,6 +503,19 @@ createRoot(document.getElementById("root")!).render(
       if (mode === "annotate") requestAnimationFrame(pinViewport);
     }}
     onChange={(elements, appState) => {
+      // Excalidraw loads initialData after the API is up, replacing the
+      // scene, so a page's scene must wait until it's done.
+      if (api && !appState.isLoading) resolveApi();
+      // While a page loads, the reset scene has Excalidraw's black pen.
+      if (loaded) {
+        strokeColor = appState.currentItemStrokeColor;
+        const type = appState.activeTool.type;
+        const tool = (TOOLS as readonly string[]).includes(type) ? (type as Tool) : null;
+        if (`${tool} ${strokeColor}` !== reportedStyle) {
+          reportedStyle = `${tool} ${strokeColor}`;
+          post({ type: "style", tool, color: strokeColor });
+        }
+      }
       const selected =
         Object.keys(appState.selectedElementIds).length > 0 ||
         appState.editingTextElement !== null;

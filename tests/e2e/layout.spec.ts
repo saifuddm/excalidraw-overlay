@@ -1,8 +1,8 @@
 import {
   annotated,
   annotationCount,
-  darkPixels,
-  darkRow,
+  inkPixels,
+  inkRow,
   drag,
   drawRect,
   expect,
@@ -23,7 +23,7 @@ test("a drawing in a flex-end row stays put, and arrows join shapes into one ann
   await switchMode(page, "browse");
   await expect.poll(() => annotated(page, "#flexkid")).toBe(true);
   const now = await rectOf(page, "#flexkid");
-  expect(await darkPixels(page, now.left + 60, now.top + 11, now.left + 120, now.top + 19), "where it was drawn").toBeGreaterThan(20);
+  expect(await inkPixels(page, now.left + 60, now.top + 11, now.left + 120, now.top + 19), "where it was drawn").toBeGreaterThan(20);
 
   await switchMode(page, "annotate");
   await drawRect(page, 400, now.top + 10, 500, now.bottom - 10);
@@ -50,11 +50,11 @@ test("drawings show below the fold and on a fixed bar when <body> clips the view
   await switchMode(page, "browse");
   await expect.poll(() => annotationCount(page)).toBe(2);
   const deepNow = await rectOf(page, "#deep");
-  expect(await darkRow(page, deepNow.left + 50, deepNow.left + 90, deepNow.top + 25), "below the fold").toBeGreaterThan(20);
+  expect(await inkRow(page, deepNow.left + 50, deepNow.left + 90, deepNow.top + 25), "below the fold").toBeGreaterThan(20);
 
   await page.evaluate(() => window.scrollTo(0, 900));
   const barNow = await rectOf(page, "#fixedbar");
   await expect
-    .poll(() => darkRow(page, barNow.left + 40, barNow.left + 80, barNow.top + 12), { message: "stays on the fixed bar" })
+    .poll(() => inkRow(page, barNow.left + 40, barNow.left + 80, barNow.top + 12), { message: "stays on the fixed bar" })
     .toBeGreaterThan(10);
 });

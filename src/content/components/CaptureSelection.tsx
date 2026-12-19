@@ -93,7 +93,8 @@ export default function CaptureSelection({ onDone }: CaptureSelectionProps) {
   const pillStyle: React.CSSProperties = {
     position: "fixed",
     left: "50%",
-    top: "16px",
+    // Below the toolbar's default place.
+    top: "64px",
     transform: "translateX(-50%)",
     display: "flex",
     alignItems: "center",

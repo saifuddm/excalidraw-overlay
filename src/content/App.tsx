@@ -1,23 +1,19 @@
 import { useEffect, useRef, useState } from "react";
+import { STROKE_COLORS, type Tool } from "../shared/protocol";
 import CaptureSelection from "./components/CaptureSelection";
+import DrawingTools from "./components/DrawingTools";
 import FloatingToolbar, { type ToolbarPosition } from "./components/FloatingToolbar";
 import ModeToggle from "./components/ModeToggle";
-import { TOOLBAR_WIDTH } from "./components/modeToggleStyles";
 import { createEditorBridge } from "./editorBridge";
 import { useMode } from "./hooks/useMode";
 // Small enough for Vite to inline as a data URL, so the page needs no access
 // to extension resources for it.
 import extensionIconUrl from "../../icons/icon48.png";
 
-const STORAGE_KEY_POSITION = "excalidraw-annotate-toolbar-position";
+// A new key, so the old top-right panel's place doesn't carry over to the bar.
+const STORAGE_KEY_POSITION = "excalidraw-annotate-bar-position";
 const STORAGE_KEY_MINIMIZED = "excalidraw-annotate-toolbar-minimized";
-
-function getDefaultPosition(): ToolbarPosition {
-  return {
-    x: Math.max(0, window.innerWidth - TOOLBAR_WIDTH - 16),
-    y: 16,
-  };
-}
+const STORAGE_KEY_COLOR = "excalidraw-annotate-stroke-color";
 
 interface AppProps {
   shadowRoot: ShadowRoot;
@@ -26,16 +22,27 @@ interface AppProps {
 
 export default function App({ shadowRoot, host }: AppProps) {
   const { mode, setMode, handleKey } = useMode();
-  const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>(getDefaultPosition);
+  const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition | null>(null);
   const [toolbarMinimized, setToolbarMinimized] = useState(false);
+  const [tool, setTool] = useState<Tool | null>("selection");
+  const [color, setColor] = useState(STROKE_COLORS[0].value);
+  const colorRef = useRef(color);
   const bridgeRef = useRef<ReturnType<typeof createEditorBridge> | null>(null);
 
   useEffect(() => {
-    chrome.storage.local.get([STORAGE_KEY_POSITION, STORAGE_KEY_MINIMIZED], (result) => {
+    const keys = [STORAGE_KEY_POSITION, STORAGE_KEY_MINIMIZED, STORAGE_KEY_COLOR];
+    chrome.storage.local.get(keys, (result) => {
       const pos = result[STORAGE_KEY_POSITION] as ToolbarPosition | undefined;
       if (typeof pos?.x === "number" && typeof pos?.y === "number") setToolbarPosition(pos);
       if (result[STORAGE_KEY_MINIMIZED] != null)
         setToolbarMinimized(Boolean(result[STORAGE_KEY_MINIMIZED]));
+      const saved = result[STORAGE_KEY_COLOR];
+      if (typeof saved === "string") {
+        colorRef.current = saved;
+        setColor(saved);
+        // The editor may have started with the default already.
+        bridgeRef.current?.edit({ type: "color", color: saved });
+      }
     });
     // Pages with saved annotations show them on arrival.
     void chrome.runtime
@@ -46,7 +53,7 @@ export default function App({ shadowRoot, host }: AppProps) {
   }, [setMode]);
 
   useEffect(() => {
-    chrome.storage.local.set({ [STORAGE_KEY_POSITION]: toolbarPosition });
+    if (toolbarPosition) chrome.storage.local.set({ [STORAGE_KEY_POSITION]: toolbarPosition });
   }, [toolbarPosition]);
 
   useEffect(() => {
@@ -65,7 +72,16 @@ export default function App({ shadowRoot, host }: AppProps) {
   // The editor loads on first use and then stays, keeping its undo history.
   useEffect(() => {
     if (mode !== "off" && !bridgeRef.current) {
-      bridgeRef.current = createEditorBridge(shadowRoot, host, handleKey);
+      bridgeRef.current = createEditorBridge(shadowRoot, host, handleKey, (nextTool, nextColor) => {
+        setTool(nextTool);
+        setColor(nextColor);
+        // Picked here or in Excalidraw's style panel; new tabs start with it.
+        if (nextColor !== colorRef.current) {
+          colorRef.current = nextColor;
+          chrome.storage.local.set({ [STORAGE_KEY_COLOR]: nextColor });
+        }
+      });
+      bridgeRef.current.edit({ type: "color", color: colorRef.current });
     }
     bridgeRef.current?.setMode(mode);
   }, [mode, shadowRoot, host, handleKey]);
@@ -74,6 +90,15 @@ export default function App({ shadowRoot, host }: AppProps) {
 
   return (
     <>
+      {mode === "capture" && (
+        <CaptureSelection
+          onDone={(result) => {
+            if (result) bridgeRef.current?.capture(result.dataUrl, result.rect);
+            setMode("annotate");
+          }}
+        />
+      )}
+      {/* After the capture layer, so the toolbar stays on top and clickable. */}
       <FloatingToolbar
         position={toolbarPosition}
         onPositionChange={setToolbarPosition}
@@ -83,15 +108,10 @@ export default function App({ shadowRoot, host }: AppProps) {
         extensionIconUrl={extensionIconUrl}
       >
         <ModeToggle mode={mode} setMode={setMode} />
+        {mode === "annotate" && (
+          <DrawingTools tool={tool} color={color} onEdit={(action) => bridgeRef.current?.edit(action)} />
+        )}
       </FloatingToolbar>
-      {mode === "capture" && (
-        <CaptureSelection
-          onDone={(result) => {
-            if (result) bridgeRef.current?.capture(result.dataUrl, result.rect);
-            setMode("annotate");
-          }}
-        />
-      )}
     </>
   );
 }

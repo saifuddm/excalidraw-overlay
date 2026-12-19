@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./icons";
 import {
+  barStyle,
   dragHandleStyle,
-  headerStyle,
   iconButtonStyle,
   minimizedIconButtonStyle,
   minimizedStyle,
-  panelStyle,
-  titleStyle,
+  separatorStyle,
   toolbarCss,
 } from "./modeToggleStyles";
 
 const Z_INDEX = 2147483647;
+const TOP = 12;
 
 export interface ToolbarPosition {
   x: number;
@@ -19,13 +19,37 @@ export interface ToolbarPosition {
 }
 
 interface FloatingToolbarProps {
-  position: ToolbarPosition;
+  // Null until the user drags it: centered at the top.
+  position: ToolbarPosition | null;
   onPositionChange: (pos: ToolbarPosition) => void;
   isMinimized: boolean;
   onMinimizedChange: (minimized: boolean) => void;
   onClose: () => void;
   extensionIconUrl: string;
   children: React.ReactNode;
+}
+
+/** Keeps the whole toolbar in the window, whatever its width in this mode. */
+function useBounds(element: React.RefObject<HTMLDivElement | null>) {
+  const [bounds, setBounds] = useState({ width: 0, height: 0, viewWidth: 0, viewHeight: 0 });
+  useEffect(() => {
+    const measure = () =>
+      setBounds({
+        width: element.current?.offsetWidth ?? 0,
+        height: element.current?.offsetHeight ?? 0,
+        viewWidth: document.documentElement.clientWidth,
+        viewHeight: window.innerHeight,
+      });
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (element.current) observer.observe(element.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [element]);
+  return bounds;
 }
 
 export default function FloatingToolbar({
@@ -39,49 +63,45 @@ export default function FloatingToolbar({
 }: FloatingToolbarProps) {
   const [dragging, setDragging] = useState(false);
   const dragStart = useRef({ mouseX: 0, mouseY: 0, x: 0, y: 0 });
+  const ref = useRef<HTMLDivElement>(null);
+  const { width, height, viewWidth, viewHeight } = useBounds(ref);
 
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      if (e.button !== 0) return;
-      setDragging(true);
-      dragStart.current = {
-        mouseX: e.clientX,
-        mouseY: e.clientY,
-        x: position.x,
-        y: position.y,
-      };
-      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-    },
-    [position.x, position.y],
-  );
+  const clampX = (x: number) => Math.max(0, Math.min(x, viewWidth - width));
+  const clampY = (y: number) => Math.max(0, Math.min(y, viewHeight - height));
+  const left = clampX(position ? position.x : (viewWidth - width) / 2);
+  const top = clampY(position ? position.y : TOP);
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    setDragging(true);
+    dragStart.current = { mouseX: e.clientX, mouseY: e.clientY, x: left, y: top };
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
 
   const handlePointerMove = useCallback(
     (e: PointerEvent) => {
-      if (!dragging) return;
       const dx = e.clientX - dragStart.current.mouseX;
       const dy = e.clientY - dragStart.current.mouseY;
-      const newX = Math.max(0, dragStart.current.x + dx);
-      const newY = Math.max(0, dragStart.current.y + dy);
-      onPositionChange({ x: newX, y: newY });
+      onPositionChange({
+        x: Math.max(0, Math.min(dragStart.current.x + dx, viewWidth - width)),
+        y: Math.max(0, Math.min(dragStart.current.y + dy, viewHeight - height)),
+      });
     },
-    [dragging, onPositionChange],
+    [onPositionChange, viewWidth, viewHeight, width, height],
   );
-
-  const handlePointerUp = useCallback(() => {
-    setDragging(false);
-  }, []);
 
   useEffect(() => {
     if (!dragging) return;
+    const stop = () => setDragging(false);
     document.addEventListener("pointermove", handlePointerMove);
-    document.addEventListener("pointerup", handlePointerUp);
-    document.addEventListener("pointercancel", handlePointerUp);
+    document.addEventListener("pointerup", stop);
+    document.addEventListener("pointercancel", stop);
     return () => {
       document.removeEventListener("pointermove", handlePointerMove);
-      document.removeEventListener("pointerup", handlePointerUp);
-      document.removeEventListener("pointercancel", handlePointerUp);
+      document.removeEventListener("pointerup", stop);
+      document.removeEventListener("pointercancel", stop);
     };
-  }, [dragging, handlePointerMove, handlePointerUp]);
+  }, [dragging, handlePointerMove]);
 
   const dragHandle = (
     <div
@@ -101,12 +121,15 @@ export default function FloatingToolbar({
 
   return (
     <div
+      ref={ref}
       style={{
         position: "fixed",
-        left: position.x,
-        top: position.y,
+        left,
+        top,
         zIndex: Z_INDEX,
         pointerEvents: "auto",
+        // Hidden until measured, so it doesn't jump into place.
+        visibility: width ? "visible" : "hidden",
       }}
     >
       <style>{toolbarCss}</style>
@@ -125,35 +148,30 @@ export default function FloatingToolbar({
           </button>
         </div>
       ) : (
-        <div style={panelStyle}>
-          <div style={headerStyle}>
-            {dragHandle}
-            <div style={titleStyle}>
-              <img src={extensionIconUrl} alt="" width={16} height={16} />
-              Excalidraw Annotate
-            </div>
-            <button
-              type="button"
-              className="xa-btn"
-              onClick={() => onMinimizedChange(true)}
-              style={iconButtonStyle}
-              title="Minimize"
-              aria-label="Minimize toolbar"
-            >
-              <Icon name="minimize" size={14} />
-            </button>
-            <button
-              type="button"
-              className="xa-btn xa-btn--danger"
-              onClick={onClose}
-              style={iconButtonStyle}
-              title="Turn off (Alt+Shift+A)"
-              aria-label="Turn off overlay"
-            >
-              <Icon name="close" size={14} />
-            </button>
-          </div>
+        <div style={barStyle}>
+          {dragHandle}
           {children}
+          <span style={separatorStyle} aria-hidden="true" />
+          <button
+            type="button"
+            className="xa-btn"
+            onClick={() => onMinimizedChange(true)}
+            style={iconButtonStyle}
+            title="Minimize"
+            aria-label="Minimize toolbar"
+          >
+            <Icon name="minimize" size={14} />
+          </button>
+          <button
+            type="button"
+            className="xa-btn xa-btn--danger"
+            onClick={onClose}
+            style={iconButtonStyle}
+            title="Turn off (Alt+Shift+A)"
+            aria-label="Turn off overlay"
+          >
+            <Icon name="close" size={14} />
+          </button>
         </div>
       )}
     </div>

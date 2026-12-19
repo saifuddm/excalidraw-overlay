@@ -9,15 +9,15 @@
     <style>
       html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
 
-      /* The canvas is pinned to the page: no zoom, pan, menu or library. */
+      /* The canvas is pinned to the page: no zoom, pan, menu or library.
+         The extension's toolbar has the tools and undo. */
       .main-menu-trigger,
       .zoom-actions,
       .help-icon,
       .HintViewer,
       .default-sidebar-trigger,
-      .ToolIcon__lock,
-      .ToolIcon:has(input[data-testid="toolbar-hand"]),
-      .App-toolbar .App-toolbar__divider:first-of-type {
+      .App-toolbar,
+      .undo-redo-buttons {
         display: none !important;
       }
       /* Style options only while something is selected, so the left edge

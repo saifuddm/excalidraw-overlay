@@ -67,8 +67,27 @@ export interface KeyInfo {
   typing: boolean;
 }
 
+/** The drawing tools the toolbar offers. Excalidraw's own shortcuts reach the rest. */
+export const TOOLS = ["selection", "rectangle", "ellipse", "arrow", "freedraw", "text", "eraser"] as const;
+export type Tool = (typeof TOOLS)[number];
+
+// Excalidraw's own palette. Red comes first: it's the default, because black
+// disappears on dark pages and blends with text on light ones.
+export const STROKE_COLORS = [
+  { name: "Red", value: "#e03131" },
+  { name: "Orange", value: "#f08c00" },
+  { name: "Blue", value: "#1971c2" },
+  { name: "Green", value: "#2f9e44" },
+  { name: "Black", value: "#1e1e1e" },
+  { name: "White", value: "#ffffff" },
+];
+
 export type ToEditor =
   | { type: "page" }
+  | { type: "tool"; tool: Tool }
+  // Also recolors the selection.
+  | { type: "color"; color: string }
+  | { type: "history"; action: "undo" | "redo" }
   | { type: "mode"; mode: Mode }
   // Window scroll, and the document position of each anchor, or null when
   // it can't be found.
@@ -77,6 +96,9 @@ export type ToEditor =
   // rect is in document coordinates.
   | { type: "capture"; dataUrl: string; rect: Rect };
 
+/** What the toolbar asks of the editor. */
+export type EditAction = Extract<ToEditor, { type: "tool" | "color" | "history" }>;
+
 export type ToPage =
   // The page's scene has loaded; the editor can take input.
   | { type: "ready" }
@@ -84,7 +106,9 @@ export type ToPage =
   | { type: "anchorRequest"; units: UnitBounds[] }
   | { type: "render"; units: RenderedUnit[] }
   | { type: "wheel"; deltaX: number; deltaY: number; clientX: number; clientY: number }
-  | { type: "key"; info: KeyInfo };
+  | { type: "key"; info: KeyInfo }
+  // The active tool, or null for one the toolbar doesn't show, and the pen color.
+  | { type: "style"; tool: Tool | null; color: string };
 
 export const CONNECT_MESSAGE = "excalidraw-annotate:connect";
 

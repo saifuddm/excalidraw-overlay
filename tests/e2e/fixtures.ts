@@ -124,8 +124,21 @@ export async function switchMode(page: Page, mode: "browse" | "annotate") {
   await sleep(800);
 }
 
+// Pixels of a pen color: red, the default, or blue.
+const INK = {
+  red: (r: number, g: number, b: number) => r > 150 && g < 110 && b < 110,
+  blue: (r: number, g: number, b: number) => b > 140 && r < 90 && g < 150,
+};
+
 /** Stroke-coloured pixels in a rectangle of the viewport. */
-export async function darkPixels(page: Page, x1: number, y1: number, x2: number, y2: number) {
+export async function inkPixels(
+  page: Page,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  ink: keyof typeof INK = "red",
+) {
   const { width, height } = page.viewportSize()!;
   const left = Math.max(0, Math.round(x1));
   const top = Math.max(0, Math.round(y1));
@@ -137,14 +150,14 @@ export async function darkPixels(page: Page, x1: number, y1: number, x2: number,
   );
   let count = 0;
   for (let i = 0; i < png.data.length; i += 4) {
-    if (png.data[i] < 90 && png.data[i + 1] < 90 && png.data[i + 2] < 90) count++;
+    if (INK[ink](png.data[i], png.data[i + 1], png.data[i + 2])) count++;
   }
   return count;
 }
 
 /** Stroke-coloured pixels in an 8px band around a horizontal line. */
-export const darkRow = (page: Page, x1: number, x2: number, y: number) =>
-  darkPixels(page, x1, y - 4, x2, y + 4);
+export const inkRow = (page: Page, x1: number, x2: number, y: number, ink?: keyof typeof INK) =>
+  inkPixels(page, x1, y - 4, x2, y + 4, ink);
 
 // The Browse layer lives in a closed shadow root, which only the debugging
 // protocol can see into.
@@ -158,23 +171,50 @@ interface CdpNode {
   shadowRoots?: CdpNode[];
 }
 
-/**
- * The Browse layer's annotations: one canvas each, with its viewport box and
- * whether a pane clips it.
- */
-export async function annotations(page: Page): Promise<(Box & { visible: boolean; clipped: boolean })[]> {
+/** Every node in the page, shadow roots included, that matches. */
+async function findNodes(page: Page, match: (node: CdpNode) => boolean) {
   let cdp = sessions.get(page);
   if (!cdp) {
     cdp = await page.context().newCDPSession(page);
     sessions.set(page, cdp);
   }
   const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
-  const canvases: CdpNode[] = [];
+  const found: CdpNode[] = [];
   const walk = (node: CdpNode) => {
-    if (node.nodeName === "CANVAS" && node.attributes?.includes("data-unit")) canvases.push(node);
+    if (match(node)) found.push(node);
     for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child);
   };
   walk(root as CdpNode);
+  return { cdp, found };
+}
+
+/** Clicks the toolbar button with this label; the toolbar is in a closed shadow root too. */
+export async function clickToolbar(page: Page, label: string) {
+  // CDP lists attributes as name, value, name, value…
+  const { cdp, found } = await findNodes(page, (node) =>
+    (node.attributes ?? []).some((value, i, all) => i % 2 === 1 && all[i - 1] === "aria-label" && value === label),
+  );
+  for (const node of found) {
+    // Excalidraw's own hidden buttons share some labels, and have no box.
+    const box = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId }).catch(() => null);
+    if (!box) continue;
+    const [x1, y1, , , x3, y3] = box.model.border;
+    await page.mouse.click((x1 + x3) / 2, (y1 + y3) / 2);
+    await sleep(300);
+    return;
+  }
+  throw new Error(`no toolbar button "${label}"`);
+}
+
+/**
+ * The Browse layer's annotations: one canvas each, with its viewport box and
+ * whether a pane clips it.
+ */
+export async function annotations(page: Page): Promise<(Box & { visible: boolean; clipped: boolean })[]> {
+  const { cdp, found: canvases } = await findNodes(
+    page,
+    (node) => node.nodeName === "CANVAS" && Boolean(node.attributes?.includes("data-unit")),
+  );
   const boxes = [];
   for (const node of canvases) {
     const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";

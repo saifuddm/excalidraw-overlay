@@ -34,4 +34,6 @@ This project is about a working excalidraw overlay on top of any website.
 - `api.resetScene()` puts back Excalidraw's white background. Set `viewBackgroundColor: "transparent"` again after it, or the editor iframe covers the page.
 - The editor iframe's `color-scheme` must match its document's (`light`), or Chrome paints the frame opaque on dark pages.
 - Playwright's `deviceScaleFactor` emulation doesn't reach the editor iframe (an out-of-process extension frame): it renders at half width in Excalidraw's phone layout. Test 2x with Chrome's `--force-device-scale-factor=2` instead.
+- Excalidraw hands over its API before it has loaded `initialData`, and loading it later replaces the scene. Wait for `appState.isLoading` to be false (the editor's `apiReady` does) before setting a scene, or a page's drawings can vanish and the empty scene gets autosaved.
+- The pen starts red, so the e2e helpers `inkPixels`/`inkRow` count red pixels, not dark ones. Excalidraw's API has no undo; the toolbar clicks Excalidraw's hidden `button-undo`/`button-redo`.
 - When a page has `html` overflow `visible`, `<body>`'s `overflow` applies to the viewport, so `<body>` doesn't clip even though its computed style says it does.

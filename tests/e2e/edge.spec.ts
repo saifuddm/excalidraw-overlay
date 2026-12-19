@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { PNG } from "pngjs";
-import { type Box, darkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, sleep, switchMode, test } from "./fixtures";
+import { type Box, inkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, sleep, switchMode, test } from "./fixtures";
 
 async function open(page: Page, origin: string, mode: string) {
   await page.goto(`${origin}/edge.html?m=${mode}`);
@@ -20,15 +20,15 @@ for (const mode of ["zoom", "scaled"]) {
     await open(page, origin, mode);
     const t = await rectOf(page, "#target");
     await drawBackwards(page, t.left + 20, t.top + 20, t.right - 20, t.bottom - 20);
-    expect(await darkPixels(page, t.left + 40, t.top + 16, t.left + 80, t.top + 24), "drawn where the pointer went").toBeGreaterThan(15);
+    expect(await inkPixels(page, t.left + 40, t.top + 16, t.left + 80, t.top + 24), "drawn where the pointer went").toBeGreaterThan(15);
 
     await switchMode(page, "browse");
     await page.mouse.wheel(0, 20);
     await sleep(600);
     const t2 = await rectOf(page, "#target");
     expect(t2.top).toBeLessThan(t.top);
-    expect(await darkPixels(page, t2.left + 40, t2.top + 16, t2.left + 80, t2.top + 24), "on #target after scrolling").toBeGreaterThan(15);
-    expect(await darkPixels(page, t2.left + 40, t2.top + 30, t2.left + 80, t2.top + 50)).toBe(0);
+    expect(await inkPixels(page, t2.left + 40, t2.top + 16, t2.left + 80, t2.top + 24), "on #target after scrolling").toBeGreaterThan(15);
+    expect(await inkPixels(page, t2.left + 40, t2.top + 30, t2.left + 80, t2.top + 50)).toBe(0);
   });
 }
 
@@ -53,7 +53,7 @@ test("a note on a text-free chart bar keeps its spot after the chart re-renders"
   const x = chart.left + 10 + 2 * 70; // the third slot
   // At its spot moved down with the chart, not down on the short bar now
   // in that slot.
-  const at = (y: number) => darkPixels(page, x + 10, y - 4, x + 40, y + 4);
+  const at = (y: number) => inkPixels(page, x + 10, y - 4, x + 40, y + 4);
   const kept = Math.max(await at(bar.top - 6 + shifted + 16), await at(chart.bottom - 130 - 6));
   expect(kept, `chart moved ${shifted.toFixed(0)}px`).toBeGreaterThan(10);
 });
@@ -79,7 +79,7 @@ test("a note on a text-free photo follows it when the gallery reorders", async (
   await sleep(800);
   const after = await rectOf(page, second);
   expect(after.left, "the photo moved to the first slot").toBeLessThan(before.left);
-  const edge = (r: Box) => darkPixels(page, r.left + 25, r.top + 6, r.right - 25, r.top + 14);
+  const edge = (r: Box) => inkPixels(page, r.left + 25, r.top + 6, r.right - 25, r.top + 14);
   expect(await edge(after), "on the photo").toBeGreaterThan(15);
   expect(await edge(before), "not on the photo now in its old slot").toBe(0);
 });
@@ -91,7 +91,7 @@ test("a drawing hanging out of a pane shows in full, and is cut once its row cro
   await drawBackwards(page, row.left + 80, row.top + 5, pane.right + 120, row.bottom - 5);
   await switchMode(page, "browse");
   await expect
-    .poll(() => darkPixels(page, pane.right + 40, row.top + 1, pane.right + 100, row.top + 9), { message: "overhang shown" })
+    .poll(() => inkPixels(page, pane.right + 40, row.top + 1, pane.right + 100, row.top + 9), { message: "overhang shown" })
     .toBeGreaterThan(15);
 
   await page.evaluate(() => (document.getElementById("pane")!.scrollTop = 75));
@@ -99,8 +99,8 @@ test("a drawing hanging out of a pane shows in full, and is cut once its row cro
   const p2 = await rectOf(page, "#pane");
   const r2 = await rectOf(page, "#pane > div:nth-of-type(2)");
   expect(r2.top).toBeLessThan(p2.top);
-  expect(await darkPixels(page, pane.right + 40, p2.top - 14, pane.right + 100, p2.top - 1), "nothing above the pane").toBe(0);
-  expect(await darkPixels(page, pane.right + 112, p2.top + 2, pane.right + 128, r2.bottom - 8), "the rest still shows").toBeGreaterThan(5);
+  expect(await inkPixels(page, pane.right + 40, p2.top - 14, pane.right + 100, p2.top - 1), "nothing above the pane").toBe(0);
+  expect(await inkPixels(page, pane.right + 112, p2.top + 2, pane.right + 128, r2.bottom - 8), "the rest still shows").toBeGreaterThan(5);
 });
 
 test("the editor shows only the tools it needs, and moves the style panel off a drawing", async ({ page, origin }) => {
@@ -119,14 +119,14 @@ test("the editor shows only the tools it needs, and moves the style panel off a 
       toolbar: visible(".App-toolbar"),
     };
   });
-  expect(shown, "only the toolbar and undo while picking a tool").toEqual({
+  expect(shown, "none of Excalidraw's controls while picking a tool; the extension's toolbar has them").toEqual({
     panel: false,
     zoom: false,
     menu: false,
     help: false,
     hint: false,
-    undo: true,
-    toolbar: true,
+    undo: false,
+    toolbar: false,
   });
 
   await page.mouse.move(80, 420);
@@ -137,7 +137,7 @@ test("the editor shows only the tools it needs, and moves the style panel off a 
   await page.mouse.up();
   await sleep(400);
   expect(midDrag, "controls fade out mid-drag").toBe("0");
-  expect(await darkPixels(page, 85, 416, 155, 424), "drawable at the page's left edge").toBeGreaterThan(15);
+  expect(await inkPixels(page, 85, 416, 155, 424), "drawable at the page's left edge").toBeGreaterThan(15);
   const panel = await editor.evaluate(() => {
     const element = document.querySelector(".App-menu__left")!;
     return { shown: element.getClientRects().length > 0, left: element.getBoundingClientRect().left };

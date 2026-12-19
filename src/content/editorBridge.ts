@@ -2,6 +2,7 @@ import {
   CONNECT_MESSAGE,
   EDITOR_PATH,
   type Anchor,
+  type EditAction,
   type KeyInfo,
   type Mode,
   type Point,
@@ -9,6 +10,7 @@ import {
   type RenderedUnit,
   type ToEditor,
   type ToPage,
+  type Tool,
 } from "../shared/protocol";
 import { pageKey } from "../shared/pageStore";
 import { createAnchor, documentPosition, resolveAnchor } from "./anchors";
@@ -37,6 +39,7 @@ export function createEditorBridge(
   container: ShadowRoot,
   host: Element,
   onKey: (info: KeyInfo) => void,
+  onStyle: (tool: Tool | null, color: string) => void,
 ) {
   let mode: Mode = "off";
   let port: MessagePort | null = null;
@@ -175,6 +178,9 @@ export function createEditorBridge(
       case "key":
         onKey(message.info);
         return;
+      case "style":
+        onStyle(message.tool, message.color);
+        return;
     }
   }
 
@@ -238,6 +244,11 @@ export function createEditorBridge(
       if (mode === "annotate") sendView();
       else if (document.activeElement === host) iframe.blur();
       showEditor();
+    },
+    /** Sends a toolbar action, and gives the editor back the keyboard. */
+    edit(message: EditAction) {
+      send(message);
+      if (mode === "annotate") iframe.focus();
     },
     capture(dataUrl: string, rect: Rect) {
       sendView();

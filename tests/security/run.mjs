@@ -150,12 +150,13 @@ async function screenPixels(ctx, page, clip) {
       g.drawImage(img, 0, 0);
       const r = clip ?? { x: 0, y: 0, width: img.width, height: img.height };
       const d = g.getImageData(r.x, r.y, r.width, r.height).data;
-      let red = 0, dark = 0;
+      // red is the victim's pure red; ink is the pen's default #e03131.
+      let red = 0, ink = 0;
       for (let i = 0; i < d.length; i += 4) {
         if (d[i] > 240 && d[i + 1] < 20 && d[i + 2] < 20) red++;
-        if (d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) dark++;
+        else if (d[i] > 150 && d[i + 1] < 110 && d[i + 2] < 110) ink++;
       }
-      return { red, dark };
+      return { red, ink };
     }, png, clip ?? null);
   } finally {
     await scratch.close();
@@ -211,7 +212,7 @@ const checks = [
     await page.mouse.up();
     await sleep(500);
     const drawn = await screenPixels(ctx, page, { x: 380, y: 280, width: 290, height: 190 });
-    if (drawn.dark === 0) throw new SetupError("the user's rectangle didn't render");
+    if (drawn.ink === 0) throw new SetupError("the user's rectangle didn't render");
     const r = await page.evaluate(() => window.attacks.readCanvas());
     return { pass: !r.leaked, detail: `${r.readable}/${r.canvases} canvases readable, ${r.ink} drawn pixels read` };
   }],

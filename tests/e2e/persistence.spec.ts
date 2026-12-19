@@ -1,7 +1,7 @@
 import {
   annotated,
   annotationCount,
-  darkRow,
+  inkRow,
   drag,
   drawRect,
   expect,
@@ -28,7 +28,7 @@ test("drawings autosave per page and come back on reload and SPA navigation", as
   await expect.poll(() => annotationCount(page), { message: "reopens in Browse with both" }).toBe(2);
   expect(await annotated(page, "#target")).toBe(true);
   const target = await rectOf(page, "#target");
-  expect(await darkRow(page, target.left + 50, target.left + 90, target.top + 25)).toBeGreaterThan(20);
+  expect(await inkRow(page, target.left + 50, target.left + 90, target.top + 25)).toBeGreaterThan(20);
 
   await page.evaluate(() => history.pushState(null, "", "/page.html?spa=1"));
   await expect.poll(() => annotationCount(page), { message: "a new URL has none" }).toBe(0);
@@ -120,8 +120,8 @@ test("moving a drawing and reloading at once keeps the move", async ({ page, ori
   await page.evaluate(() => window.scrollTo(0, 600));
   await sleep(600);
   const now = await rectOf(page, "#deep");
-  expect(await darkRow(page, now.left + 450, now.left + 490, now.top + 25), "at the new position").toBeGreaterThan(20);
-  expect(await darkRow(page, now.left + 50, now.left + 90, now.top + 25), "not the old one").toBe(0);
+  expect(await inkRow(page, now.left + 450, now.left + 490, now.top + 25), "at the new position").toBeGreaterThan(20);
+  expect(await inkRow(page, now.left + 50, now.left + 90, now.top + 25), "not the old one").toBe(0);
 });
 
 test("a failed autosave warns until a later save succeeds", async ({ page, origin }) => {

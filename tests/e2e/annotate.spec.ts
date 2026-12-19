@@ -2,7 +2,9 @@ import {
   annotated,
   annotationCount,
   annotations,
-  darkRow,
+  clickToolbar,
+  drag,
+  inkRow,
   drawRect,
   expect,
   openOverlay,
@@ -34,7 +36,7 @@ test("draws on the page, follows its scrolling and reflow, and shows in Browse",
   const box = await rectOf(page, "#target");
   const draw = { x1: box.left + 30, y1: box.top + 25, x2: box.right - 30, y2: box.bottom - 25 };
   await drawRect(page, draw.x1, draw.y1, draw.x2, draw.y2);
-  expect(await darkRow(page, draw.x1 + 40, draw.x2 - 40, draw.y1), "drawn on the transparent editor").toBeGreaterThan(20);
+  expect(await inkRow(page, draw.x1 + 40, draw.x2 - 40, draw.y1), "drawn on the transparent editor").toBeGreaterThan(20);
 
   // Wheel over the editor scrolls the page, and the canvas follows.
   await page.mouse.move(700, 400);
@@ -43,16 +45,16 @@ test("draws on the page, follows its scrolling and reflow, and shows in Browse",
   await expect
     .poll(
       async () =>
-        (await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1 - 40)) > 20 &&
-        (await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)) === 0,
+        (await inkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1 - 40)) > 20 &&
+        (await inkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)) === 0,
       { message: "rectangle moves with the page" },
     )
     .toBe(true);
 
   // Browse draws it in the extension's own layer, 25px into #target.
   const onTarget = async (t: Box) =>
-    (await darkRow(page, t.left + 50, t.left + 90, t.top + 25)) > 20 &&
-    (await darkRow(page, t.left + 50, t.left + 90, t.top + 50)) === 0;
+    (await inkRow(page, t.left + 50, t.left + 90, t.top + 25)) > 20 &&
+    (await inkRow(page, t.left + 50, t.left + 90, t.top + 50)) === 0;
   await switchMode(page, "browse");
   await expect.poll(() => annotated(page, "#target")).toBe(true);
   expect(await onTarget(await rectOf(page, "#target")), "at the same offset on #target").toBe(true);
@@ -71,14 +73,14 @@ test("draws on the page, follows its scrolling and reflow, and shows in Browse",
   await insertBanner(page);
   await expect.poll(async () => onTarget(await rectOf(page, "#target")), { message: "follows reflow" }).toBe(true);
   const moved = await rectOf(page, "#target");
-  expect(await darkRow(page, moved.left + 50, moved.left + 90, moved.top - 150 + 25)).toBe(0);
+  expect(await inkRow(page, moved.left + 50, moved.left + 90, moved.top - 150 + 25)).toBe(0);
 
   // Back in Annotate, the editor has moved the rectangle to the new spot.
   await page.evaluate(() => window.scrollTo(0, 0));
   await switchMode(page, "annotate");
   const target = await rectOf(page, "#target");
-  expect(await darkRow(page, draw.x1 + 20, draw.x1 + 60, target.top + 25), "editor follows the anchor").toBeGreaterThan(20);
-  expect(await darkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)).toBe(0);
+  expect(await inkRow(page, draw.x1 + 20, draw.x1 + 60, target.top + 25), "editor follows the anchor").toBeGreaterThan(20);
+  expect(await inkRow(page, draw.x1 + 20, draw.x1 + 60, draw.y1)).toBe(0);
 });
 
 test("undo skips the moves that followed the page", async ({ page, origin }) => {
@@ -96,8 +98,8 @@ test("undo skips the moves that followed the page", async ({ page, origin }) => 
   const target = await rectOf(page, "#target");
   const msg = await rectOf(page, "#chat > div:nth-of-type(3)");
   await drawRect(page, msg.left + 120, msg.top - 6, msg.right - 20, msg.bottom + 6);
-  const second = () => darkRow(page, msg.left + 140, msg.right - 40, msg.top - 6);
-  const first = () => darkRow(page, box.left + 70, box.right - 70, target.top + 25);
+  const second = () => inkRow(page, msg.left + 140, msg.right - 40, msg.top - 6);
+  const first = () => inkRow(page, box.left + 70, box.right - 70, target.top + 25);
   expect(await second()).toBeGreaterThan(20);
 
   await page.keyboard.press("ControlOrMeta+z");
@@ -106,6 +108,38 @@ test("undo skips the moves that followed the page", async ({ page, origin }) => 
 
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(second, { message: "redo restores it" }).toBeGreaterThan(20);
+});
+
+test("the toolbar picks tools and colors, undoes, works over Capture, and remembers the color", async ({ page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  const edge = () => inkRow(page, box.left + 50, box.right - 50, box.top + 25, "blue");
+  await clickToolbar(page, "Blue");
+  await clickToolbar(page, "Rectangle (R)");
+  await drag(page, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+  await sleep(600);
+  expect(await edge(), "drawn in blue").toBeGreaterThan(20);
+  expect(await inkRow(page, box.left + 50, box.right - 50, box.top + 25), "not the default red").toBe(0);
+
+  // The capture layer used to cover the toolbar and swallow this click.
+  await page.keyboard.press("Alt+C");
+  await sleep(300);
+  await clickToolbar(page, "Browse");
+  await expect.poll(() => annotationCount(page), { message: "switched to Browse" }).toBe(1);
+
+  await switchMode(page, "annotate");
+  await clickToolbar(page, "Undo");
+  await expect.poll(edge, { message: "undo removes the rectangle" }).toBe(0);
+
+  await page.reload();
+  await overlayReady(page);
+  await openOverlay(page);
+  await page.keyboard.press("r");
+  await drag(page, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+  await sleep(600);
+  expect(await edge(), "a new page starts with the last color").toBeGreaterThan(20);
 });
 
 test("Escape in the editor switches to Browse", async ({ page, origin }) => {

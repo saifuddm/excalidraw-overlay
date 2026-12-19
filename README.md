@@ -47,12 +47,12 @@ Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by
 
 ## The toolbar
 
-<img src="docs/media/toolbar.png" alt="The floating toolbar" width="288">
+<img src="docs/media/toolbar.png" alt="The toolbar in Annotate mode: modes, drawing tools, pen colors, undo and redo" width="692">
 
-The toolbar floats at the top right while the overlay is on. Drag it by its handle.
+One bar floats at the top center while the overlay is on. Drag it by its handle.
 
 - **Browse** gives you the page back to click, select and scroll, with your drawings shown on top.
-- **Annotate** turns the canvas on for drawing and editing. Scrolling still scrolls the page. Style options appear when you select a drawing, and the controls hide while you draw.
+- **Annotate** turns the canvas on for drawing and editing, and adds the drawing tools, pen colors, and undo and redo to the bar. The pen starts red and remembers your last color; picking one with a drawing selected recolors it. Scrolling still scrolls the page. More style options appear when you select a drawing, and the controls hide while you draw.
 - **Capture** dims the page; drag a rectangle and the screenshot lands in the canvas, then you're back in Annotate.
 - **−** shrinks the toolbar to a small draggable icon. **×** turns the overlay off.
 
@@ -84,7 +84,7 @@ Your drawings and captures stay in your browser, and the extension collects no d
 
 - **Access to all sites** (`<all_urls>`) lets the overlay run on any page you choose to annotate, and lets Capture screenshot the visible tab.
 - **activeTab** lets the popup's toggle button reach the current tab.
-- **storage** keeps the toolbar position. Your drawings and their images live in the extension's own IndexedDB, keyed by page, never in the websites' storage, and websites can't read them.
+- **storage** keeps the toolbar position and the pen color. Your drawings and their images live in the extension's own IndexedDB, keyed by page, never in the websites' storage, and websites can't read them.
 
 ## Development
 
