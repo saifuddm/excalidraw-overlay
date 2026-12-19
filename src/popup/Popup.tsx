@@ -33,6 +33,7 @@ const css = `
   .secondary { border: 1px solid rgba(148,163,184,0.18); background: rgba(255,255,255,0.06); color: #f8fafc; }
   .secondary:hover { background: rgba(255,255,255,0.1); }
   .error { margin: -6px 0 0; font-size: 12px; color: #f87171; }
+  .note { margin: -6px 0 0; font-size: 12px; color: #4ade80; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   li { display: flex; align-items: center; justify-content: space-between; color: #94a3b8; font-size: 12px; }
   kbd {
@@ -44,8 +45,14 @@ const css = `
   h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; }
 `;
 
+// Firefox lets users turn off site access, and doesn't grant it to add-ons
+// loaded for testing. Without it the overlay's script runs on no page.
+const ALL_SITES = { origins: ["<all_urls>"] };
+
 export default function Popup() {
   const [error, setError] = useState<string | null>(null);
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [allowed, setAllowed] = useState(false);
 
   const handleToggle = async () => {
     try {
@@ -54,7 +61,21 @@ export default function Popup() {
       await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_EXTENSION" });
       window.close();
     } catch {
+      if (!(await chrome.permissions.contains(ALL_SITES))) {
+        setNeedsAccess(true);
+        setError("Excalidraw Annotate isn't allowed on websites yet.");
+        return;
+      }
       setError("Can't draw on this page. Try reloading it, or open a regular website.");
+    }
+  };
+
+  const handleAllow = async () => {
+    // Must run straight from the click, before any other await.
+    if (await chrome.permissions.request(ALL_SITES)) {
+      setNeedsAccess(false);
+      setError(null);
+      setAllowed(true);
     }
   };
 
@@ -73,6 +94,12 @@ export default function Popup() {
         Toggle overlay on this page
       </button>
       {error && <p className="error">{error}</p>}
+      {allowed && <p className="note">Allowed. Reload the page, then toggle the overlay.</p>}
+      {needsAccess && (
+        <button type="button" className="secondary" onClick={handleAllow}>
+          Allow on all websites
+        </button>
+      )}
 
       <section>
         <h2>Shortcuts</h2>
