@@ -12,6 +12,7 @@ This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw o
 
 ## Builds and releases:
 - Build with `npm run build:chrome` or `npm run build:firefox`; they write to `release/`, not `dist/`. `npm run typecheck` and `npm run lint` check the source.
+- `npm run build:tour` builds the guided-tour player in `tour/` (a standalone script tag, not part of the extension) and its demo page into `release/tour/`.
 - One manifest, `src/manifest.json`, serves both browsers. `vite.config.ts` takes the version from `package.json` and keeps `browser_specific_settings` only in the Firefox build. Keep both `service_worker` and `scripts` under `background`: crxjs's Firefox target reads `scripts[0]` and crashes without it.
 - TypeScript is pinned to 6.x because typescript-eslint doesn't support TypeScript 7 yet (its peer range is `<6.1.0`).
 - `.github/workflows/release.yml` publishes the GitHub Release; the tag must match `package.json`'s version. It calls `ci.yml` (`workflow_call`) first and publishes only if CI passes, so put new checks in CI, not Release.
@@ -44,4 +45,5 @@ This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw o
 - `restoreElements` renumbers fractional `index`es when its input isn't sorted by them, and the new indices look like edits. Sort by `index` before restoring a partial list.
 - Excalidraw hands over its API before it has loaded `initialData`, and loading it later replaces the scene. Wait for `appState.isLoading` to be false (the editor's `apiReady` does) before setting a scene, or a page's drawings can vanish and the empty scene gets autosaved.
 - The pen starts red, so the e2e helpers `inkPixels`/`inkRow` count red pixels, not dark ones. Excalidraw's API has no undo; the toolbar clicks Excalidraw's hidden `button-undo`/`button-redo`.
+- `updateScene` with `CaptureUpdateAction.IMMEDIATELY` records only changes Excalidraw saw committed: elements changed with `EVENTUALLY` since the last snapshot are filtered out, so undo gets nothing. The partial eraser (`finishErasing` in `src/editor/main.tsx`) puts the scene back with `NEVER`, then applies the result with `IMMEDIATELY`.
 - When a page has `html` overflow `visible`, `<body>`'s `overflow` applies to the viewport, so `<body>` doesn't clip even though its computed style says it does.

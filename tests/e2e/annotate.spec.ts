@@ -11,6 +11,7 @@ import {
   overlayReady,
   rectOf,
   sleep,
+  storedPage,
   switchMode,
   test,
   type Box,
@@ -152,4 +153,85 @@ test("Escape in the editor switches to Browse", async ({ page, origin }) => {
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect.poll(() => annotationCount(page)).toBe(1);
+});
+
+test("the eraser cuts the touched part of a stroke, and the stroke eraser removes it all", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  const y = 670;
+  await clickToolbar(page, "Draw (P)");
+  await drag(page, 380, y, 820, y);
+  await sleep(800);
+  await clickToolbar(page, "Rectangle (R)");
+  await drag(page, 1000, 620, 1150, 700);
+  await sleep(800);
+
+  // Across the stroke's middle and the rectangle's left edge.
+  await clickToolbar(page, "Eraser");
+  await drag(page, 600, y - 40, 600, y + 40);
+  await drag(page, 1000, 600, 1000, 710);
+  await sleep(800);
+  expect(await inkRow(page, 400, 560, y), "left of the cut stays").toBeGreaterThan(20);
+  expect(await inkRow(page, 592, 608, y), "the cut is gone").toBe(0);
+  expect(await inkRow(page, 640, 800, y), "right of the cut stays").toBeGreaterThan(20);
+  expect(await inkRow(page, 1040, 1110, 620), "shapes aren't cut").toBeGreaterThan(20);
+  await expect
+    .poll(async () => (await storedPage(context, url))?.elements.length, { message: "saved in two pieces" })
+    .toBe(3);
+
+  // One undo puts back the whole cut.
+  await clickToolbar(page, "Undo");
+  await sleep(500);
+  expect(await inkRow(page, 592, 608, y), "undo restores the cut").toBeGreaterThan(10);
+  await expect.poll(async () => (await storedPage(context, url))?.elements.length).toBe(2);
+
+  // The stroke eraser still takes the whole stroke.
+  await clickToolbar(page, "Stroke eraser (E)");
+  await drag(page, 600, y - 40, 600, y + 40);
+  await sleep(800);
+  expect(await inkRow(page, 380, 820, y), "the whole stroke is gone").toBe(0);
+  await expect.poll(async () => (await storedPage(context, url))?.elements.length).toBe(1);
+});
+
+test("a pen draws with its pressure and erases", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  await clickToolbar(page, "Draw (P)");
+  // A pen or Apple Pencil (through Sidecar) reaches the page as pointerType "pen".
+  const cdp = await context.newCDPSession(page);
+  const pen = async (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, force: number) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y: 670,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+      pointerType: "pen",
+      force,
+    });
+  const stroke = async () => {
+    await pen("mousePressed", 400, 0.2);
+    for (let x = 410; x <= 800; x += 10) await pen("mouseMoved", x, 0.2 + ((x - 400) / 400) * 0.7);
+    await pen("mouseReleased", 800, 0);
+  };
+  await stroke();
+  await sleep(800);
+  expect(await inkRow(page, 420, 780, 670), "the pen draws").toBeGreaterThan(20);
+  await expect.poll(async () => (await storedPage(context, url))?.elements.length).toBe(1);
+  const [element] = (await storedPage(context, url))!.elements as unknown as {
+    simulatePressure: boolean;
+    pressures: number[];
+  }[];
+  expect(element.simulatePressure, "uses the pen's pressure").toBe(false);
+  expect(Math.max(...element.pressures) - Math.min(...element.pressures)).toBeGreaterThan(0.5);
+
+  await clickToolbar(page, "Eraser");
+  await stroke();
+  await sleep(800);
+  expect(await inkRow(page, 380, 820, 670), "the pen erases along its path").toBe(0);
 });
