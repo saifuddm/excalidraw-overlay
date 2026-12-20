@@ -4,6 +4,8 @@ import CaptureSelection from "./components/CaptureSelection";
 import DrawingTools from "./components/DrawingTools";
 import FloatingToolbar, { type ToolbarPosition } from "./components/FloatingToolbar";
 import ModeToggle from "./components/ModeToggle";
+import RoomPanel from "./components/RoomPanel";
+import { separatorStyle } from "./components/modeToggleStyles";
 import { createEditorBridge } from "./editorBridge";
 import { useMode } from "./hooks/useMode";
 // Small enough for Vite to inline as a data URL, so the page needs no access
@@ -89,7 +91,12 @@ export default function App({ shadowRoot, host }: AppProps) {
             chrome.storage.local.set({ [STORAGE_KEY_COLOR]: nextColor });
           }
         },
-        () => setMode((prev) => (prev === "off" ? "browse" : prev)),
+        (notice) => {
+          setMode((prev) => (prev === "off" ? "browse" : prev));
+          // The room panel shows why sharing stopped.
+          if (notice) setToolbarMinimized(false);
+        },
+        setShared,
       );
       bridgeRef.current.edit({ type: "color", color: colorRef.current });
     }
@@ -121,6 +128,8 @@ export default function App({ shadowRoot, host }: AppProps) {
         {mode === "annotate" && (
           <DrawingTools tool={tool} color={color} onEdit={(action) => bridgeRef.current?.edit(action)} />
         )}
+        <span style={separatorStyle} aria-hidden="true" />
+        <RoomPanel connect={(frame, onMessage) => bridgeRef.current?.connectPanel(frame, onMessage)} />
       </FloatingToolbar>
     </>
   );

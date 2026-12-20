@@ -15,17 +15,25 @@ import type {
 } from "@excalidraw/excalidraw/element/types";
 import type {
   BinaryFileData,
+  Collaborator,
   ExcalidrawImperativeAPI,
   NormalizedZoomValue,
+  SocketId,
 } from "@excalidraw/excalidraw/types";
 import { createRoot } from "react-dom/client";
 import * as Y from "yjs";
-import { foldPage, savePage } from "../shared/pageStore";
+import { foldPage, leaveRoom, roomOf, savePage, setRoomIf, type RoomRecord } from "../shared/pageStore";
+import { cleanName, colorOf, getProfile, onProfileChange, setName, type Profile } from "../shared/profile";
 import {
   CONNECT_MESSAGE,
   type Anchor,
+  type Cursor,
+  type FromPanel,
   type Mode,
+  type PanelState,
+  type Person,
   type Point,
+  type RoomStatus,
   type RenderedUnit,
   STROKE_COLORS,
   type ToEditor,
@@ -37,7 +45,8 @@ import {
 import { ROOM_ID } from "../../server/src/protocol";
 import { buildCaptureGroupElements, createCaptureFileData } from "./captureUtils";
 import { cutStrokes } from "./eraser";
-import { joinRoom, type Room } from "./room";
+import { randomKey, shareLink } from "../shared/shareLink";
+import { createRoom, joinRoom, type Presence, type Room } from "./room";
 
 const RENDER_PAD = 8;
 const ANCHOR_DELAY_MS = 200;
@@ -70,8 +79,36 @@ const REMOTE = Symbol("remote");
 // Those changes not yet stored.
 let pending: Uint8Array[] = [];
 let channel: BroadcastChannel | null = null;
-// The page's room, when it's shared.
+// The page's room, when it's shared, and its record, which has the link's key.
 let room: Room | null = null;
+let roomRecord: RoomRecord | null = null;
+// How the room is doing, or why sharing stopped, for the room panel.
+let roomStatus: RoomStatus | null = null;
+// Sharing stopped and no panel has said why yet.
+let notice = false;
+let creatingRoom = false;
+// The room panel in the toolbar, while the toolbar shows it.
+let panel: MessagePort | null = null;
+let profile: Profile = { id: "", name: null };
+const profileReady = getProfile().then((loaded) => (profile = loaded));
+// A name set in another tab or on the join page.
+onProfileChange((changed) => {
+  profile = changed;
+  room?.setPresence(ownPresence());
+  updatePanel();
+});
+// Other editors in the room, by peer, and this user's anchored pointer,
+// only while they annotate.
+let peers = new Map<number, Presence>();
+let ownCursor: Cursor | null = null;
+// Whether the canvas shows other people's cursors.
+let cursorsShown = false;
+// The page load the room belongs to, and the latest read of the page's room.
+let roomLoad = 0;
+let roomRead = 0;
+// Counts the page's room changes, so a share still waiting on the server
+// gives way when the user stops or another tab's room wins meanwhile.
+let roomChanges = 0;
 // The version of each element when it last matched the document. A newer
 // one is the user's edit, not yet written.
 let matched = new Map<string, number>();
@@ -668,11 +705,240 @@ async function renderUnits() {
   post({ type: "render", units }, units.map((unit) => unit.bitmap));
 }
 
-/** The page URL, its room and the connection token, from the service worker. */
+/** The page URL the tab shows now, and the connection token, from the service worker. */
 async function hello() {
-  return (await chrome.runtime.sendMessage({ type: "EDITOR_HELLO" })) as
-    | { url: string; token: string; room: string | null }
-    | undefined;
+  return (await chrome.runtime.sendMessage({ type: "EDITOR_HELLO" })) as { url: string; token: string } | undefined;
+}
+
+// Statuses after which the room no longer syncs.
+const STOPS = new Set<RoomStatus>(["tooBig", "gone", "outdated", "broken", "imageNotShared", "imageMissing"]);
+
+/** Tells the room panel what to show: the link, the people here, and how the room is doing. */
+function updatePanel() {
+  if (!panel) return;
+  const people: Person[] = [{ id: profile.id, name: profile.name ?? "You", color: colorOf(profile.id), me: true }];
+  // The same person's other tabs show once.
+  const seen = new Set([profile.id]);
+  for (const peer of peers.values()) {
+    if (seen.has(peer.id)) continue;
+    seen.add(peer.id);
+    people.push({ id: peer.id, name: peer.name, color: colorOf(peer.id), me: false });
+  }
+  const state: PanelState = {
+    ready: loaded && url !== null,
+    name: profile.name,
+    link: roomRecord && url ? shareLink({ ...roomRecord, site: url }) : null,
+    status: roomStatus,
+    notice,
+    people,
+  };
+  panel.postMessage({ type: "state", state });
+}
+
+const ownPresence = (): Presence => ({ id: profile.id, name: profile.name ?? "Someone", cursor: ownCursor });
+
+/**
+ * Asks the page to place other people's cursors, which show only in
+ * Annotate mode, on the editor's canvas. An empty set clears them.
+ */
+function showCursors() {
+  const cursors: Record<string, Cursor> = {};
+  if (mode === "annotate") {
+    for (const [peer, presence] of peers) {
+      if (presence.cursor && presence.id !== profile.id) cursors[peer] = presence.cursor;
+    }
+  }
+  const any = Object.keys(cursors).length > 0;
+  if (!any && !cursorsShown) return;
+  cursorsShown = any;
+  post({ type: "cursors", cursors });
+}
+
+/** Shows other people's cursors, with their names, where the page placed them. */
+function placeCursors(positions: Record<string, Point>) {
+  const collaborators = new Map<SocketId, Collaborator>();
+  for (const [peer, point] of Object.entries(positions)) {
+    const presence = peers.get(Number(peer));
+    if (!presence) continue;
+    // Excalidraw colors the cursor from its id, as colorOf does.
+    collaborators.set(peer as SocketId, {
+      id: presence.id,
+      socketId: peer as SocketId,
+      username: presence.name,
+      pointer: { x: point.x, y: point.y, tool: "pointer" },
+    });
+  }
+  api?.updateScene({ collaborators, captureUpdate: CaptureUpdateAction.NEVER });
+}
+
+/**
+ * Makes the loaded page sync with this room, or with none. Every room
+ * change goes through here: it does nothing for the room the page is
+ * already in, and closes the last connection before opening another, so no
+ * socket outlives its record.
+ */
+function switchRoom(record: RoomRecord | null) {
+  if ((record?.room ?? null) === (roomRecord?.room ?? null)) return;
+  roomChanges++;
+  room?.close();
+  room = null;
+  roomRecord = null;
+  roomStatus = null;
+  notice = false;
+  peers = new Map();
+  ownCursor = null;
+  showCursors();
+  if (record && url && ROOM_ID.test(record.room)) connectRoom(record);
+  post({ type: "room", shared: room !== null });
+  updatePanel();
+}
+
+function connectRoom(record: RoomRecord) {
+  const roomDoc = doc;
+  const pageUrl = url!;
+  roomRecord = record;
+  roomLoad = loadId;
+  // Hooks of a room the page has since left do nothing.
+  room = joinRoom(record.room, roomDoc, {
+    files: () => api!.getFiles(),
+    receive(update, files) {
+      api!.addFiles(files);
+      // Store the images an element starts using with the update, so
+      // storage never holds an element without its image: downloaded ones,
+      // and ones still on screen that folding may have deleted from storage,
+      // as when the room undoes a delete.
+      const elements = roomDoc.getMap<StoredElement>("elements");
+      const used = new Set<string>(files.map((file) => file.id));
+      const onElements = (event: Y.YMapEvent<StoredElement>) =>
+        event.changes.keys.forEach((change, id) => {
+          const fileId = elements.get(id)?.fileId;
+          const before = (change.oldValue as StoredElement | undefined)?.fileId;
+          if (typeof fileId === "string" && fileId !== before) used.add(fileId);
+        });
+      elements.observe(onElements);
+      try {
+        Y.applyUpdate(roomDoc, update, REMOTE);
+      } finally {
+        elements.unobserve(onElements);
+      }
+      for (const id of used) unsavedFileIds.add(id);
+      // A replay that changes nothing can still bring images storage lacks.
+      if (files.length > 0) saveSoon();
+    },
+    presence(peer, presence, isNew) {
+      if (roomRecord !== record) return;
+      const before = peers.get(peer);
+      if (presence) peers.set(peer, presence);
+      else peers.delete(peer);
+      if (isNew && presence && presence.id !== profile.id) {
+        panel?.postMessage({ type: "joined", name: presence.name, color: colorOf(presence.id) });
+      }
+      // A moving cursor changes nothing the panel shows.
+      if (!before || !presence || before.id !== presence.id || before.name !== presence.name) updatePanel();
+      showCursors();
+    },
+    status(status) {
+      if (roomRecord !== record) return;
+      // The server has no such room: forget it, so loading the page stops trying.
+      if (status === "gone") {
+        switchRoom(null);
+        leaveRoom(pageUrl, record.room).catch((error: unknown) => console.error("Doodlepin: couldn't forget the room", error));
+      }
+      roomStatus = status;
+      if (STOPS.has(status)) {
+        // Say why in the room panel, opening the toolbar if it's off.
+        notice = true;
+        post({ type: "notice" });
+      }
+      updatePanel();
+    },
+  });
+  room.setPresence(ownPresence());
+}
+
+/** Syncs with whichever room storage has for the page now: on load, and after another tab or the join page changed it. */
+async function recheckRoom() {
+  const read = ++roomRead;
+  const id = loadId;
+  if (!loaded || !url) return;
+  let record: RoomRecord | null;
+  try {
+    record = await roomOf(url);
+  } catch (error) {
+    console.error("Doodlepin: couldn't read the page's room", error);
+    return;
+  }
+  // A later read, or another page, wins.
+  if (read === roomRead && id === loadId && loaded) switchRoom(record);
+}
+
+/** Creates a room for the page and joins it, unless another tab shared it first; the panel then shows the link. */
+async function share(name?: string) {
+  const id = loadId;
+  const pageUrl = url;
+  // Already sharing: that one shows its link.
+  if (creatingRoom) return;
+  if (!loaded || !pageUrl) {
+    panel?.postMessage({ type: "failed", message: "The page is still loading. Try again in a moment." });
+    return;
+  }
+  creatingRoom = true;
+  try {
+    // The tab may show another page already: a single-page app can change
+    // the URL a moment before the content script notices. Share only the
+    // page the person sees.
+    const page = await hello();
+    if (id !== loadId || page?.url !== pageUrl) throw new PageChanged();
+    if (name !== undefined && cleanName(name)) {
+      await setName(name);
+      profile = { ...profile, name: cleanName(name) };
+      room?.setPresence(ownPresence());
+    }
+    if (roomRecord) return;
+    const changes = roomChanges;
+    const created = { room: await createRoom(), key: randomKey() };
+    if (id !== loadId) throw new PageChanged();
+    // Another tab's room won, or the user stopped sharing, meanwhile.
+    if (roomChanges !== changes) return;
+    // Another tab may have shared the page and this one not heard yet:
+    // then its room wins.
+    const record = await setRoomIf(pageUrl, null, created);
+    if (id !== loadId || roomChanges !== changes) return;
+    switchRoom(record);
+    // Open tabs of the page join too.
+    channel?.postMessage({ room: true });
+  } catch (error) {
+    const changed = error instanceof PageChanged;
+    if (!changed) console.error("Doodlepin: couldn't share", error);
+    panel?.postMessage({
+      type: "failed",
+      message: changed
+        ? "The page changed before it was shared. Nothing was shared; try again."
+        : "Couldn't create a link. Check your connection and try again.",
+    });
+  } finally {
+    creatingRoom = false;
+    updatePanel();
+  }
+}
+
+class PageChanged extends Error {}
+
+/** Takes the page out of its room on this browser. Its drawings stay. */
+async function leave() {
+  const record = roomRecord;
+  const pageUrl = url;
+  const pageChannel = channel;
+  if (!record || !pageUrl) return;
+  switchRoom(null);
+  await leaveRoom(pageUrl, record.room);
+  pageChannel?.postMessage({ room: true });
+}
+
+function handlePanel(message: FromPanel) {
+  if (message?.type === "share") void share(typeof message.name === "string" ? message.name : undefined);
+  else if (message?.type === "leave") void leave();
+  else if (message?.type === "seen") notice = false;
 }
 
 async function loadCurrentPage() {
@@ -681,8 +947,9 @@ async function loadCurrentPage() {
   loaded = false;
   channel?.close();
   channel = null;
-  room?.close();
-  room = null;
+  switchRoom(null);
+  roomStatus = null;
+  notice = false;
   const page = await hello();
   const nextUrl = page?.url ?? null;
   const nextDoc = new Y.Doc();
@@ -691,8 +958,15 @@ async function loadCurrentPage() {
   // Listen before reading storage, so no edit from another tab falls between.
   const nextChannel = nextUrl ? new BroadcastChannel(`doodlepin:${nextUrl}`) : null;
   if (nextChannel) {
-    nextChannel.onmessage = ({ data }: MessageEvent<{ update: Uint8Array; files: BinaryFileData[] }>) => {
-      if (!(data?.update instanceof Uint8Array) || !Array.isArray(data.files)) return;
+    nextChannel.onmessage = ({
+      data,
+    }: MessageEvent<{ update: Uint8Array; files: BinaryFileData[] } | { room: true }>) => {
+      // Another tab or the join page put the page in a room, or took it out.
+      if ("room" in data && data.room === true) {
+        if (doc === nextDoc) void recheckRoom();
+        return;
+      }
+      if (!("update" in data) || !(data.update instanceof Uint8Array) || !Array.isArray(data.files)) return;
       // Images first, so the elements that use them show them.
       if (doc === nextDoc) api?.addFiles(data.files);
       else received.push(...data.files);
@@ -708,7 +982,7 @@ async function loadCurrentPage() {
         return folded;
       })
     : [];
-  await apiReady;
+  await Promise.all([apiReady, profileReady]);
   // A later navigation started its own load.
   if (id !== loadId) {
     nextChannel?.close();
@@ -758,42 +1032,33 @@ async function loadCurrentPage() {
   pinViewport();
   post({ type: "ready" });
   if (mode === "browse") void renderUnits();
-  // Joins once the stored drawings are loaded, so it sends the room what it lacks.
-  if (url && page?.room && ROOM_ID.test(page.room)) {
-    room = joinRoom(page.room, doc, {
-      files: () => api!.getFiles(),
-      receive(update, files) {
-        api!.addFiles(files);
-        // Store the images an element starts using with the update, so
-        // storage never holds an element without its image: downloaded ones,
-        // and ones still on screen that folding may have deleted from storage,
-        // as when the room undoes a delete.
-        const used = new Set<string>(files.map((file) => file.id));
-        const onElements = (event: Y.YMapEvent<StoredElement>) =>
-          event.changes.keys.forEach((change, id) => {
-            const fileId = storedElements.get(id)?.fileId;
-            const before = (change.oldValue as StoredElement | undefined)?.fileId;
-            if (typeof fileId === "string" && fileId !== before) used.add(fileId);
-          });
-        storedElements.observe(onElements);
-        try {
-          Y.applyUpdate(nextDoc, update, REMOTE);
-        } finally {
-          storedElements.unobserve(onElements);
-        }
-        for (const id of used) unsavedFileIds.add(id);
-        // A replay that changes nothing can still bring images storage lacks.
-        if (files.length > 0) saveSoon();
-      },
-      stopped: (message) => api!.setToast({ message, closable: true, duration: Infinity }),
-    });
-  }
+  updatePanel();
+  // Joins once the stored drawings are loaded, so it sends the room what it
+  // lacks. It reads the room now, after the channel listens for this page,
+  // so a tab that shares or leaves meanwhile isn't missed.
+  void recheckRoom();
 }
 
 function handleMessage(message: ToEditor) {
   switch (message.type) {
     case "page":
       void loadCurrentPage();
+      return;
+    case "panel":
+      // A new panel replaces the last, which the toolbar dropped.
+      panel = message.port;
+      panel.onmessage = ({ data }: MessageEvent<FromPanel>) => handlePanel(data);
+      updatePanel();
+      return;
+    case "cursor":
+      // Only while annotating, and only for the page the room is for: a
+      // sample can come from before a navigation.
+      if (!room || roomLoad !== loadId || mode !== "annotate") return;
+      ownCursor = message.cursor;
+      room.setPresence(ownPresence());
+      return;
+    case "cursorPositions":
+      placeCursors(message.positions);
       return;
     case "tool":
       api?.setActiveTool(
@@ -830,6 +1095,13 @@ function handleMessage(message: ToEditor) {
       }
       mode = message.mode;
       if (mode === "browse") void renderUnits();
+      if (room) showCursors();
+      // The room sees the user's pointer only while they annotate: in Browse
+      // it would send the text of whatever they read.
+      if (mode !== "annotate" && ownCursor) {
+        ownCursor = null;
+        room?.setPresence(ownPresence());
+      }
       return;
     case "view":
       pageScroll = { x: message.scrollX, y: message.scrollY };
@@ -923,6 +1195,13 @@ window.addEventListener(
   },
   true,
 );
+
+window.addEventListener("pointerdown", (event) => event.isTrusted && post({ type: "press" }), true);
+
+// The pointer left the editor, for the window or the toolbar.
+document.documentElement.addEventListener("pointerleave", () => {
+  if (room && mode === "annotate") post({ type: "pointer", point: null });
+});
 
 const partialEraserActive = () => {
   const tool = api?.getAppState().activeTool;
@@ -1026,6 +1305,10 @@ createRoot(document.getElementById("root")!).render(
         changeViewBackgroundColor: false,
         export: { saveFileToDisk: true },
       },
+    }}
+    // The room hears where the user points, anchored by the page.
+    onPointerUpdate={({ pointer }) => {
+      if (room && loaded && mode === "annotate") post({ type: "pointer", point: { x: pointer.x, y: pointer.y } });
     }}
     // The hand tool and space-drag still pan; snap back to the page.
     onScrollChange={() => {

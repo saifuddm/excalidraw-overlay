@@ -1,5 +1,6 @@
 import { mayHaveAnnotations, pageKey, roomOf } from "../shared/pageStore";
-import { EDITOR_PATH } from "../shared/protocol";
+import { EDITOR_PATH, JOIN_PATH, PANEL_PATH } from "../shared/protocol";
+import { isSharePage } from "../shared/shareLink";
 
 type CaptureRegion = {
   left: number;
@@ -85,10 +86,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // The editor learns which page it annotates, and the room it's shared in,
-  // from its tab, not from the page, so one site can never open another's
-  // annotations. Only the editor learns the room: the page shares the
-  // content script's DOM.
+  // The editor learns which page it annotates from its tab, not from the
+  // page, so one site can never open another's annotations. The editor
+  // reads the page's room from storage itself; the page shares the content
+  // script's DOM, so it never learns it.
   if (message?.type === "EDITOR_HELLO") {
     const tab = sender.tab;
     if (
@@ -102,10 +103,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const key = tokenKey(tab.id);
     const url = pageKey(tab.url);
-    Promise.all([chrome.storage.session.get(key), roomOf(url).catch(() => null)]).then(([stored, room]) => {
-      sendResponse({ url, token: stored[key], room });
-    });
+    chrome.storage.session.get(key).then((stored) => sendResponse({ url, token: stored[key] }));
     return true;
+  }
+
+  // The room panel proves the content script loaded it with the same token.
+  // It learns nothing else here; the editor tells it the rest.
+  if (message?.type === "PANEL_HELLO") {
+    const tab = sender.tab;
+    if (!sender.url?.startsWith(chrome.runtime.getURL(PANEL_PATH)) || tab?.id == null) {
+      sendResponse(undefined);
+      return;
+    }
+    const key = tokenKey(tab.id);
+    chrome.storage.session.get(key).then((stored) => sendResponse({ token: stored[key] }));
+    return true;
+  }
+
+  // A share link opened. Its page loads no scripts, so the content script
+  // only says so; the link comes from the tab itself, and only from the
+  // configured server. The join page asks the user before anything joins.
+  if (message?.type === "OPEN_SHARE_LINK") {
+    const tab = pageTab(sender);
+    if (tab && sender.url && isSharePage(sender.url)) {
+      void chrome.tabs.update(tab.id!, {
+        url: `${chrome.runtime.getURL(JOIN_PATH)}#${encodeURIComponent(sender.url)}`,
+      });
+    }
+    return false;
   }
 
   // Whether to show the page's drawings on arrival, and whether it's shared,

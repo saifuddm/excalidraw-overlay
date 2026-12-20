@@ -29,17 +29,24 @@ interface FloatingToolbarProps {
   children: React.ReactNode;
 }
 
-/** Keeps the whole toolbar in the window, whatever its width in this mode. */
+/**
+ * Keeps the whole toolbar in the window, whatever its width in this mode.
+ * Sizes are in the toolbar's own CSS pixels: a page that sets `zoom` on
+ * <html> zooms the toolbar too, so the window holds fewer of them.
+ */
 function useBounds(element: React.RefObject<HTMLDivElement | null>) {
-  const [bounds, setBounds] = useState({ width: 0, height: 0, viewWidth: 0, viewHeight: 0 });
+  const [bounds, setBounds] = useState({ width: 0, height: 0, viewWidth: 0, viewHeight: 0, zoom: 1 });
   useEffect(() => {
-    const measure = () =>
+    const measure = () => {
+      const zoom = element.current?.currentCSSZoom || 1;
       setBounds({
         width: element.current?.offsetWidth ?? 0,
         height: element.current?.offsetHeight ?? 0,
-        viewWidth: document.documentElement.clientWidth,
-        viewHeight: window.innerHeight,
+        viewWidth: document.documentElement.clientWidth / zoom,
+        viewHeight: window.innerHeight / zoom,
+        zoom,
       });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     if (element.current) observer.observe(element.current);
@@ -64,7 +71,7 @@ export default function FloatingToolbar({
   const [dragging, setDragging] = useState(false);
   const dragStart = useRef({ mouseX: 0, mouseY: 0, x: 0, y: 0 });
   const ref = useRef<HTMLDivElement>(null);
-  const { width, height, viewWidth, viewHeight } = useBounds(ref);
+  const { width, height, viewWidth, viewHeight, zoom } = useBounds(ref);
 
   const clampX = (x: number) => Math.max(0, Math.min(x, viewWidth - width));
   const clampY = (y: number) => Math.max(0, Math.min(y, viewHeight - height));
@@ -80,14 +87,14 @@ export default function FloatingToolbar({
 
   const handlePointerMove = useCallback(
     (e: PointerEvent) => {
-      const dx = e.clientX - dragStart.current.mouseX;
-      const dy = e.clientY - dragStart.current.mouseY;
+      const dx = (e.clientX - dragStart.current.mouseX) / zoom;
+      const dy = (e.clientY - dragStart.current.mouseY) / zoom;
       onPositionChange({
         x: Math.max(0, Math.min(dragStart.current.x + dx, viewWidth - width)),
         y: Math.max(0, Math.min(dragStart.current.y + dy, viewHeight - height)),
       });
     },
-    [onPositionChange, viewWidth, viewHeight, width, height],
+    [onPositionChange, viewWidth, viewHeight, width, height, zoom],
   );
 
   useEffect(() => {

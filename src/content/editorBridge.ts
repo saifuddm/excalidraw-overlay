@@ -1,10 +1,13 @@
 import {
   CONNECT_MESSAGE,
   EDITOR_PATH,
+  PANEL_CONNECT_MESSAGE,
   type Anchor,
+  type Cursor,
   type EditAction,
   type KeyInfo,
   type Mode,
+  type PanelKey,
   type Point,
   type Rect,
   type RenderedUnit,
@@ -13,8 +16,19 @@ import {
   type Tool,
 } from "../shared/protocol";
 import { pageKey } from "../shared/pageStore";
-import { createAnchor, findsSame, isCurrent, referencePoint, resolveAnchors, type Target } from "./anchors";
+import {
+  createAnchor,
+  findsSame,
+  isCurrent,
+  referencePoint,
+  resolveAnchors,
+  targetIn,
+  type Target,
+} from "./anchors";
 import { createBrowseLayer, LAYER_TAG } from "./browseLayer";
+
+// How often the user's pointer is anchored and sent to the room.
+const CURSOR_MS = 50;
 
 function canScroll(element: HTMLElement, deltaX: number, deltaY: number) {
   const style = getComputedStyle(element);
@@ -40,14 +54,16 @@ export function createEditorBridge(
   host: Element,
   onKey: (info: KeyInfo) => void,
   onStyle: (tool: Tool | null, color: string) => void,
-  onShow: () => void,
+  // notice: sharing stopped, and the room panel says why.
+  onShow: (notice: boolean) => void,
+  onRoom: (shared: boolean) => void,
 ) {
   let mode: Mode = "off";
   let port: MessagePort | null = null;
   // Whether the editor has loaded this page's scene. Until then it stays
   // hidden, so nothing drawn early is lost when the scene replaces it.
   let ready = false;
-  const queue: ToEditor[] = [];
+  const queue: { message: ToEditor; transfer: Transferable[] }[] = [];
   let anchors: Record<string, Anchor | null> = {};
   // Resolved anchors. New ones and ones the page removed are resolved on
   // the next use, together. Missing ones are looked for again together
@@ -57,8 +73,8 @@ export function createEditorBridge(
   let lastRetry = 0;
   let changed = true;
 
-  const send = (message: ToEditor) =>
-    port ? port.postMessage(message) : queue.push(message);
+  const send = (message: ToEditor, transfer: Transferable[] = []) =>
+    port ? port.postMessage(message, transfer) : queue.push({ message, transfer });
 
   const resolve = (key: string) => {
     if (!anchors[key]) return null;
@@ -112,7 +128,7 @@ export function createEditorBridge(
         port?.close();
         port = null;
         ready = false;
-        queue.splice(0, queue.length, { type: "mode", mode });
+        queue.splice(0, queue.length, { message: { type: "mode", mode }, transfer: [] });
         iframe = createFrame();
         return;
       }
@@ -124,7 +140,7 @@ export function createEditorBridge(
         new URL(chrome.runtime.getURL("")).origin,
         [channel.port2],
       );
-      for (const message of queue.splice(0)) port.postMessage(message);
+      for (const { message, transfer } of queue.splice(0)) port.postMessage(message, transfer);
     });
     void registered.then(() => {
       frame.src = chrome.runtime.getURL(EDITOR_PATH);
@@ -156,6 +172,77 @@ export function createEditorBridge(
     window.scrollBy(deltaX, deltaY);
   }
 
+  // The room panel's port to this script, to close its popover when the
+  // user presses anywhere else: the page, the toolbar or the editor.
+  let panelPort: MessagePort | null = null;
+  const closePanel = () => panelPort?.postMessage({ type: "close" });
+  window.addEventListener("pointerdown", (event) => event.isTrusted && closePanel(), true);
+
+  // Whether the page is in a room, so the user's pointer goes to it while
+  // they annotate. In Browse it stays here: it would send the room the text
+  // of whatever they read.
+  let shared = false;
+  // The pointer, in document coordinates, waiting to be anchored, and
+  // whether there is one: anchoring reads the page, so it runs at most
+  // every CURSOR_MS.
+  let pointer: Point | null = null;
+  let pointerPending = false;
+  let pointerTimer = 0;
+  // The page key the editor has loaded, or is loading.
+  let href = pageKey(location.href);
+  // The element each other person's cursor was last found on.
+  const cursorTargets = new Map<string, { anchor: Anchor; target: Target | null }>();
+
+  function trackPointer(point: Point | null) {
+    if (!shared || !ready) return;
+    pointer = point;
+    pointerPending = true;
+    if (!pointerTimer) pointerTimer = window.setTimeout(anchorPointer, CURSOR_MS);
+  }
+
+  /** Drops a pointer sample not yet sent, when the page, the room or the mode changes. */
+  function resetPointer() {
+    window.clearTimeout(pointerTimer);
+    pointerTimer = 0;
+    pointerPending = false;
+    pointer = null;
+  }
+
+  function anchorPointer() {
+    pointerTimer = 0;
+    if (!pointerPending) return;
+    pointerPending = false;
+    // A single-page app may have moved on before the page check noticed:
+    // the page's text then belongs to a page the room isn't for.
+    checkPage();
+    if (!ready) return;
+    let cursor: Cursor | null = null;
+    if (pointer) {
+      // Find the page element under the pointer, not the editor.
+      const events = iframe.style.pointerEvents;
+      iframe.style.pointerEvents = "none";
+      cursor = { ...pointer, anchor: createAnchor({ key: "", ...pointer, width: 0, height: 0 }) };
+      iframe.style.pointerEvents = events;
+    }
+    send({ type: "cursor", cursor });
+  }
+
+  /** Where another person's cursor is in this window: on the same element, or else at their page position. */
+  function placeCursor(peer: string, { x, y, anchor }: Cursor): Point {
+    if (!anchor) return { x, y };
+    const known = cursorTargets.get(peer);
+    // A pointer moving over one element names the same element each time;
+    // find it again only when it changes.
+    const sameElement =
+      known?.target &&
+      isCurrent(known.target) &&
+      findsSame({ ...known.anchor, offset: undefined }, { ...anchor, offset: undefined });
+    const target = sameElement ? targetIn(known.target!.element, anchor) : resolveAnchors({ [peer]: anchor })[peer];
+    cursorTargets.set(peer, { anchor, target });
+    const point = target && referencePoint(target);
+    return point ? { x: point.x + window.scrollX + anchor.dx, y: point.y + window.scrollY + anchor.dy } : { x, y };
+  }
+
   function showEditor() {
     const visible = ready && mode === "annotate";
     iframe.style.visibility = visible ? "visible" : "hidden";
@@ -170,8 +257,30 @@ export function createEditorBridge(
         showEditor();
         return;
       case "show":
-        onShow();
+        onShow(false);
         return;
+      case "notice":
+        onShow(true);
+        return;
+      case "press":
+        closePanel();
+        return;
+      case "room":
+        shared = message.shared;
+        resetPointer();
+        cursorTargets.clear();
+        onRoom(shared);
+        return;
+      case "pointer":
+        if (mode === "annotate") trackPointer(message.point);
+        return;
+      case "cursors": {
+        const positions: Record<string, Point> = {};
+        for (const [peer, cursor] of Object.entries(message.cursors)) positions[peer] = placeCursor(peer, cursor);
+        for (const peer of cursorTargets.keys()) if (!(peer in message.cursors)) cursorTargets.delete(peer);
+        send({ type: "cursorPositions", positions });
+        return;
+      }
       case "anchors":
         // Keep what still stands for the same anchor: resolving reads the page.
         for (const key of resolved.keys()) {
@@ -181,6 +290,11 @@ export function createEditorBridge(
         if (mode === "annotate") sendView();
         return;
       case "anchorRequest": {
+        // A request from the last page's scene, before the next one loads,
+        // must not quote the new page. The editor saves those drawings
+        // where they are when it leaves the page.
+        checkPage();
+        if (!ready) return;
         // Anchoring finds the text under each drawing by hit testing, which
         // the editor frame would otherwise catch.
         const events = iframe.style.pointerEvents;
@@ -240,21 +354,30 @@ export function createEditorBridge(
   });
 
   // Single-page apps change the URL without reloading the content script.
-  // Fragment changes keep the same page and scene.
-  let href = pageKey(location.href);
-  window.setInterval(() => {
+  // Fragment changes keep the same page and scene. The old scene hides at
+  // once, so nothing drawn or pointed at on the new page goes to the old
+  // page or its room.
+  function checkPage() {
     if (pageKey(location.href) === href) return;
     href = pageKey(location.href);
+    resetPointer();
+    cursorTargets.clear();
     ready = false;
     showEditor();
     browseLayer.clear();
     anchors = {};
     resolved.clear();
     send({ type: "page" });
-  }, 1000);
+  }
+  // Chromium says when the URL changes. The poll covers browsers without
+  // the Navigation API, which leave the old scene up to a second.
+  (window as { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", checkPage);
+  window.setInterval(checkPage, 1000);
 
   return {
     setMode(next: Mode) {
+      // The editor drops the user's cursor when they stop annotating.
+      if (next !== "annotate") resetPointer();
       mode = next;
       if (mode !== "browse") browseLayer.clear();
       if (mode === "off") {
@@ -282,6 +405,36 @@ export function createEditorBridge(
     edit(message: EditAction) {
       send(message);
       if (mode === "annotate") iframe.focus();
+    },
+    /**
+     * Connects a room panel frame to the editor, once it has loaded. The
+     * panel gets its end of a channel to the editor, and one to this script
+     * for sizing; this script keeps no end of the editor's.
+     */
+    async connectPanel(frame: HTMLIFrameElement, onMessage: (data: unknown) => void) {
+      await registered;
+      const toEditor = new MessageChannel();
+      const toPage = new MessageChannel();
+      toPage.port1.onmessage = ({ data }) => {
+        // Overlay keys pressed in the panel, which only the panel's own
+        // trusted keydown sends.
+        const key = (data as Partial<PanelKey> | null)?.type === "key" ? (data as PanelKey).info : null;
+        if (key) {
+          if (typeof key.code === "string" && typeof key.key === "string") {
+            onKey({ code: key.code, key: key.key, altKey: !!key.altKey, shiftKey: !!key.shiftKey, typing: !!key.typing });
+          }
+          return;
+        }
+        onMessage(data);
+      };
+      panelPort = toPage.port1;
+      send({ type: "panel", port: toEditor.port1 }, [toEditor.port1]);
+      frame.contentWindow?.postMessage(
+        { type: PANEL_CONNECT_MESSAGE, token },
+        new URL(chrome.runtime.getURL("")).origin,
+        [toPage.port2, toEditor.port2],
+      );
+      return toPage.port1;
     },
     capture(dataUrl: string, rect: Rect) {
       sendView();

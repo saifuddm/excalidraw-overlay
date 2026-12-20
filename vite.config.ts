@@ -20,9 +20,12 @@ export default defineConfig(({ mode }) => {
     // per-install UUID). The extension loads its files locally, so skip them.
     build: {
       modulePreload: false,
-      // The editor page only appears in the manifest as a web-accessible
-      // resource, so it needs its own entry.
-      rollupOptions: { input: { editor: "src/editor/editor.html" } },
+      // The editor and room panel appear in the manifest only as
+      // web-accessible resources, and the join page not at all, so each
+      // needs its own entry.
+      rollupOptions: {
+        input: { editor: "src/editor/editor.html", panel: "src/panel/panel.html", join: "src/join/join.html" },
+      },
     },
     plugins: [
       react(),
