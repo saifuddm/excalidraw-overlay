@@ -1,25 +1,24 @@
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
-import type { Anchor } from "./protocol";
 
 // The editor iframe and the service worker run on the extension origin, so
 // they share this database and pages can't open it.
 const DB_NAME = "doodlepin-v1";
 const PAGES = "pages";
-// Images live apart from the scene, so an autosave writes only new ones.
+// Images live apart from the annotations, so an autosave writes only new ones.
 const FILES = "files";
 
 export interface PageRecord {
   url: string;
-  // The scene without its images.
-  sceneJson: string;
-  anchors: Record<string, Anchor | null>;
-  // Number of annotations, so the worker can tell whether to open the overlay.
+  // The page's Yjs document, encoded with Y.encodeStateAsUpdate.
+  state: Uint8Array;
+  // Number of annotations, so the worker can tell whether to open the overlay
+  // without loading Yjs.
   count: number;
   updated: number;
 }
 
 /**
- * One scene per page: origin, path and query, without the fragment or
+ * One document per page: origin, path and query, without the fragment or
  * tracking parameters.
  */
 export function pageKey(href: string): string {
@@ -70,33 +69,41 @@ export async function countAnnotations(url: string): Promise<number> {
 
 export async function loadPage(
   url: string,
-): Promise<{ record: PageRecord; files: BinaryFileData[] } | null> {
+): Promise<{ state: Uint8Array | null; files: BinaryFileData[] }> {
   const db = await openDb();
   const tx = db.transaction([PAGES, FILES]);
   const page = tx.objectStore(PAGES).get(url);
   const files = tx.objectStore(FILES).getAll(filesOf(url));
   await done(tx);
-  const record = page.result as PageRecord | undefined;
-  if (!record) return null;
   return {
-    record,
+    state: (page.result as PageRecord | undefined)?.state ?? null,
     files: (files.result as { file: BinaryFileData }[]).map((entry) => entry.file),
   };
 }
 
-/** Saves the scene, writes newFiles, and deletes the removed images. */
+/**
+ * Saves a page's document, writes newFiles, and deletes the removed images.
+ * merge gets the stored state inside the transaction and returns the record
+ * to store, so another tab's save can't land between the read and the write.
+ */
 export async function savePage(
-  record: PageRecord,
+  url: string,
+  merge: (stored: Uint8Array | null) => Omit<PageRecord, "url">,
   newFiles: BinaryFileData[],
   removedFileIds: string[],
 ): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([PAGES, FILES], "readwrite");
-  tx.objectStore(PAGES).put(record);
+  const pages = tx.objectStore(PAGES);
+  const stored = pages.get(url);
+  stored.onsuccess = () => {
+    const record = stored.result as PageRecord | undefined;
+    pages.put({ url, ...merge(record?.state ?? null) });
+    // Commit now rather than when the event loop idles: the tab may be closing.
+    tx.commit();
+  };
   const files = tx.objectStore(FILES);
-  for (const file of newFiles) files.put({ url: record.url, id: file.id, file });
-  for (const id of removedFileIds) files.delete([record.url, id]);
-  // Commit now rather than when the event loop idles: the tab may be closing.
-  tx.commit();
+  for (const file of newFiles) files.put({ url, id: file.id, file });
+  for (const id of removedFileIds) files.delete([url, id]);
   await done(tx);
 }

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import * as Y from "yjs";
 
 const EXT_DIR = path.resolve(process.env.EXT_DIR ?? "release/chrome");
 const PAGES = path.join(import.meta.dirname, "pages");
@@ -116,6 +117,38 @@ export async function drawRect(page: Page, x1: number, y1: number, x2: number, y
   await page.keyboard.press("r");
   await drag(page, x1, y1, x2, y2);
   await sleep(800);
+}
+
+/**
+ * A page's stored record, read from the service worker: reloading a tab to
+ * check would save its drawings again and hide what another tab did.
+ */
+export async function storedPage(context: BrowserContext, url: string) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const record = await worker.evaluate(
+    (url) =>
+      new Promise<{ state: number[]; count: number; updated: number } | undefined>((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction("pages").objectStore("pages").get(url);
+          get.onsuccess = () =>
+            resolve(get.result && { ...get.result, state: Array.from(get.result.state as Uint8Array) });
+        };
+      }),
+    url,
+  );
+  if (!record) return undefined;
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Uint8Array.from(record.state));
+  return { ...record, annotations: doc.getMap("annotations").toJSON() as Record<string, StoredAnnotation> };
+}
+
+interface StoredAnnotation {
+  anchor: { dx: number; dy: number } | null;
+  x: number;
+  y: number;
+  elements: Record<string, { x: number; y: number }>;
 }
 
 /** Switches mode with its shortcut and lets the editor and layer settle. */

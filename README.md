@@ -127,12 +127,12 @@ Load `release/chrome` with **Load unpacked** in `chrome://extensions`. For Firef
 
 Both builds come from one manifest, [`src/manifest.json`](src/manifest.json). It lists the background script as both `service_worker` (Chrome) and `scripts` (Firefox), and the build keeps the one each browser uses. The version comes from `package.json`.
 
-Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidraw/excalidraw`](https://www.npmjs.com/package/@excalidraw/excalidraw).
+Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), [`@excalidraw/excalidraw`](https://www.npmjs.com/package/@excalidraw/excalidraw), and [Yjs](https://yjs.dev).
 
 | Path | Contents |
 | --- | --- |
 | `src/content/` | The content script: toolbar, modes, capture, anchoring drawings to page elements, the Browse layer, and the bridge to the editor. It doesn't load Excalidraw |
-| `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll, with autosave |
+| `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll. It keeps each page's drawings in a [Yjs](https://yjs.dev) document, autosaves it, and syncs it with other tabs on the page |
 | `src/shared/` | The message protocol and per-page storage |
 | `src/background/service-worker.ts` | Tab capture, the editor's connection token, and whether a page has drawings |
 | `src/popup/` | The toolbar popup |

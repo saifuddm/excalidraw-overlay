@@ -10,6 +10,7 @@ import {
   overlayReady,
   rectOf,
   sleep,
+  storedPage,
   switchMode,
   test,
 } from "./fixtures";
@@ -57,4 +58,41 @@ test("drawings show below the fold and on a fixed bar when <body> clips the view
   await expect
     .poll(() => inkRow(page, barNow.left + 40, barNow.left + 80, barNow.top + 12), { message: "stays on the fixed bar" })
     .toBeGreaterThan(10);
+});
+
+test("a drawing stays on its element at another window width, and showing it there saves nothing", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html?center`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  await drawRect(page, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+  await switchMode(page, "browse");
+  await expect.poll(async () => Object.values((await storedPage(context, url))?.annotations ?? {})[0]?.anchor).toBeTruthy();
+  const before = (await storedPage(context, url))!;
+  const [annotation] = Object.values(before.annotations);
+  expect(annotation.anchor, "anchored 30px into #target").toMatchObject({ dx: 30, dy: 25 });
+  for (const element of Object.values(annotation.elements)) {
+    expect(Math.abs(element.x) + Math.abs(element.y), "stored relative to the annotation, not the page").toBeLessThan(1);
+  }
+
+  await page.setViewportSize({ width: 900, height: 720 });
+  await page.reload();
+  await overlayReady(page);
+  await expect.poll(() => annotationCount(page)).toBe(1);
+  const narrow = await rectOf(page, "#target");
+  expect(narrow.left, "#target moved with the width").toBeLessThan(box.left - 100);
+  const onTarget = async () =>
+    (await inkRow(page, narrow.left + 50, narrow.left + 90, narrow.top + 25)) > 20 &&
+    (await inkRow(page, box.right - 90, box.right - 50, box.top + 25)) === 0;
+  expect(await onTarget(), "on #target in Browse").toBe(true);
+  // Annotate moves the drawing in the scene, then leaving it saves.
+  await page.mouse.click(5, 700);
+  await switchMode(page, "annotate");
+  expect(await onTarget(), "on #target in Annotate").toBe(true);
+  await switchMode(page, "browse");
+
+  const after = (await storedPage(context, url))!;
+  expect(after.updated, "nothing was saved").toBe(before.updated);
+  expect(after.state).toEqual(before.state);
 });

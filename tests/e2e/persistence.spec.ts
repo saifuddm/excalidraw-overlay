@@ -9,6 +9,7 @@ import {
   overlayReady,
   rectOf,
   sleep,
+  storedPage,
   switchMode,
   test,
 } from "./fixtures";
@@ -54,7 +55,7 @@ test("capture adds an image annotation and leaves the page's markup alone", asyn
   ).toEqual([true, true]);
 });
 
-test("closing a stale tab keeps newer drawings from another tab", async ({ context, page, origin }) => {
+test("another tab shows new drawings as they're saved, and can't undo or overwrite them", async ({ context, page, origin }) => {
   await page.goto(`${origin}/page.html`);
   await overlayReady(page);
   await openOverlay(page);
@@ -70,31 +71,20 @@ test("closing a stale tab keeps newer drawings from another tab", async ({ conte
   await switchMode(page, "annotate");
   await drawRect(page, 700, 420, 860, 500);
   await switchMode(page, "browse");
+  await expect.poll(() => annotationCount(other), { message: "the other tab shows it without reloading" }).toBe(2);
 
-  // The stale tab passes through Annotate without editing, then closes.
+  // The other tab passes through Annotate, where undo has nothing of its
+  // own to take back, then closes.
   await other.bringToFront();
   await other.mouse.click(1000, 650);
   await switchMode(other, "annotate");
+  await other.keyboard.press("ControlOrMeta+z");
   await switchMode(other, "browse");
+  expect(await annotationCount(other), "undo didn't take back the other tab's drawing").toBe(2);
   await other.close({ runBeforeUnload: true });
   await sleep(800);
 
-  // Read storage from the service worker: reloading the newer tab would
-  // save its drawings again and hide an overwrite.
-  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
-  const saved = await worker.evaluate(
-    (url) =>
-      new Promise<number | undefined>((resolve, reject) => {
-        const open = indexedDB.open("doodlepin-v1");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const get = open.result.transaction("pages").objectStore("pages").get(url);
-          get.onsuccess = () => resolve(get.result?.count);
-        };
-      }),
-    `${origin}/page.html`,
-  );
-  expect(saved, "the stale tab didn't save its older scene").toBe(2);
+  expect((await storedPage(context, `${origin}/page.html`))?.count, "the other tab didn't remove anything").toBe(2);
 
   await page.bringToFront();
   await page.reload();

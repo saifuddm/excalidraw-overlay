@@ -13,6 +13,7 @@
   .bodyclip, .bodyclip body { height: 100%; }
   .bodyclip body { overflow-x: hidden; }
   .bodyclip #fixedbar { display: flex !important; }
+  .center #target { margin-left: auto; margin-right: auto; }
   .dark { color-scheme: dark; }
   .dark body { background: #111827; color: #eee; }
   .dark .spacer { background: #1f2937; }
@@ -21,6 +22,10 @@
   if (location.search.includes("bodyclip")) {
     // A common pattern: <body>'s overflow applies to the viewport.
     document.documentElement.classList.add("bodyclip");
+  }
+  if (location.search.includes("center")) {
+    // #target moves with the window's width.
+    document.documentElement.classList.add("center");
   }
   if (location.search.includes("dark")) {
     document.documentElement.classList.add("dark");
