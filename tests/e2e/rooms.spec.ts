@@ -6,11 +6,13 @@ import {
   annotated,
   annotationCount,
   annotations,
+  clickToolbar,
   createRoom,
   drag,
   drawRect,
   expect,
   inkPixels,
+  inkRow,
   openOverlay,
   overlayReady,
   rectOf,
@@ -391,4 +393,46 @@ test("an .ico image from the room syncs", async ({ person, origin }) => {
   await expect.poll(() => annotationCount(bob), { message: "Bob gets it" }).toBe(1);
   await expect.poll(async () => (await storedPage(bob.context(), url))?.files).toEqual(["icon"]);
   await expect.poll(() => greenInAnnotations(bob)).toBeGreaterThan(500);
+});
+
+test("undoing an erase doesn't take back a drawing that arrived during it", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  const alice = await join(person, "alice", 1280, url, room);
+  const bob = await join(person, "bob", 1000, url, room);
+  const rectangles = async () => {
+    const editor = await bareEditor(room);
+    editor.close();
+    const doc = new Y.Doc();
+    for (const update of editor.replayed) Y.applyUpdate(doc, update);
+    return [...doc.getMap<{ type: string }>("elements").values()].map((element) => element.type).sort();
+  };
+
+  const editor = await openOverlay(alice);
+  const y = 670;
+  await alice.keyboard.press("p");
+  await drag(alice, 380, y, 820, y);
+  await sleep(800);
+  await expect.poll(rectangles).toEqual(["freedraw"]);
+  await annotate(bob);
+
+  // Alice holds an erase across the stroke while Bob draws.
+  await clickToolbar(alice, "Eraser");
+  await expect.poll(() => editor.evaluate(() => document.body.classList.contains("partial-eraser"))).toBe(true);
+  await alice.mouse.move(600, y - 40);
+  await alice.mouse.down();
+  await alice.mouse.move(600, y + 40, { steps: 5 });
+  await drawRect(bob, 100, 150, 250, 220);
+  // The cut may be saved before the erase ends, once it has anchors.
+  await expect.poll(rectangles).toContain("rectangle");
+  await sleep(1000);
+  await alice.mouse.up();
+  await expect.poll(rectangles, { message: "the cut and Bob's rectangle" }).toEqual(["freedraw", "freedraw", "rectangle"]);
+  expect(await inkRow(alice, 120, 230, 150), "Alice sees Bob's rectangle").toBeGreaterThan(20);
+
+  await clickToolbar(alice, "Undo");
+  await sleep(1000);
+  expect(await inkRow(alice, 592, 608, y), "undo restores the cut").toBeGreaterThan(10);
+  expect(await inkRow(alice, 120, 230, 150), "and leaves Bob's rectangle").toBeGreaterThan(20);
+  await expect.poll(rectangles).toEqual(["freedraw", "rectangle"]);
 });

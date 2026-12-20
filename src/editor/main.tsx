@@ -117,6 +117,9 @@ let reportedStyle = "";
 // The partial eraser's gesture: its pointer, where it last was, and the scene
 // before it began.
 let erasing: { pointerId: number; last: Point; before: readonly ExcalidrawElement[] } | null = null;
+// Changes from elsewhere that arrive while erasing, shown once it ends:
+// the erase becomes one undo step of the whole scene, which mustn't hold them.
+let afterErasing = { keys: new Set<string>(), ids: new Set<string>() };
 
 const post = (message: ToPage, transfer: Transferable[] = []) =>
   port?.postMessage(message, transfer);
@@ -251,6 +254,11 @@ function gestureIds() {
  */
 function showChanges(keys: Set<string>, ids: Set<string>) {
   if (!api) return;
+  if (erasing) {
+    for (const key of keys) afterErasing.keys.add(key);
+    for (const id of ids) afterErasing.ids.add(id);
+    return;
+  }
   for (const key of keys) {
     // Another tab placed it, so it isn't waiting on this one.
     awaiting.delete(key);
@@ -738,6 +746,9 @@ async function loadCurrentPage() {
   known = new Map();
   matched = new Map();
   deferred = new Set();
+  // An erase begun on the last page would put back its scene when it ends.
+  erasing = null;
+  afterErasing = { keys: new Set(), ids: new Set() };
   postedAnchors = null;
   showChanges(new Set(annotations.keys()), new Set(storedElements.keys()));
   drawn = heldIn(storedElements).size > 0;
@@ -940,12 +951,16 @@ function finishErasing() {
   erasing = null;
   document.body.classList.remove("gesturing");
   const after = api.getSceneElementsIncludingDeleted();
-  if (after === before) return;
-  // Excalidraw records only changes it saw committed, and the cuts were
-  // not. So the scene goes back to where the gesture began, unrecorded,
-  // then to its end, recorded.
-  api.updateScene({ elements: before, captureUpdate: CaptureUpdateAction.NEVER });
-  api.updateScene({ elements: after, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  if (after !== before) {
+    // Excalidraw records only changes it saw committed, and the cuts were
+    // not. So the scene goes back to where the gesture began, unrecorded,
+    // then to its end, recorded.
+    api.updateScene({ elements: before, captureUpdate: CaptureUpdateAction.NEVER });
+    api.updateScene({ elements: after, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }
+  const { keys, ids } = afterErasing;
+  afterErasing = { keys: new Set(), ids: new Set() };
+  if (keys.size > 0 || ids.size > 0) showChanges(keys, ids);
 }
 
 // The partial eraser is a custom tool, which Excalidraw leaves to its host:
