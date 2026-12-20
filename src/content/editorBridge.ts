@@ -40,6 +40,7 @@ export function createEditorBridge(
   host: Element,
   onKey: (info: KeyInfo) => void,
   onStyle: (tool: Tool | null, color: string) => void,
+  onShow: () => void,
 ) {
   let mode: Mode = "off";
   let port: MessagePort | null = null;
@@ -167,6 +168,9 @@ export function createEditorBridge(
       case "ready":
         ready = true;
         showEditor();
+        return;
+      case "show":
+        onShow();
         return;
       case "anchors":
         // Keep what still stands for the same anchor: resolving reads the page.

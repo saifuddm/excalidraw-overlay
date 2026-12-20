@@ -26,6 +26,7 @@ export default function App({ shadowRoot, host }: AppProps) {
   const [toolbarMinimized, setToolbarMinimized] = useState(false);
   const [tool, setTool] = useState<Tool | null>("selection");
   const [color, setColor] = useState(STROKE_COLORS[0].value);
+  const [shared, setShared] = useState(false);
   const colorRef = useRef(color);
   const bridgeRef = useRef<ReturnType<typeof createEditorBridge> | null>(null);
 
@@ -44,11 +45,13 @@ export default function App({ shadowRoot, host }: AppProps) {
         bridgeRef.current?.edit({ type: "color", color: saved });
       }
     });
-    // Pages with saved annotations show them on arrival.
+    // Pages with saved annotations show them on arrival. A shared page runs
+    // its editor even with the overlay off, to hear of drawings that arrive.
     void chrome.runtime
       .sendMessage({ type: "PAGE_HAS_ANNOTATIONS" })
-      .then((has: boolean) => {
-        if (has) setMode((prev) => (prev === "off" ? "browse" : prev));
+      .then((page: { annotations: boolean; shared: boolean } | undefined) => {
+        if (page?.annotations) setMode((prev) => (prev === "off" ? "browse" : prev));
+        if (page?.shared) setShared(true);
       });
   }, [setMode]);
 
@@ -69,22 +72,29 @@ export default function App({ shadowRoot, host }: AppProps) {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, [setMode]);
 
-  // The editor loads on first use and then stays, keeping its undo history.
+  // The editor loads on first use, or at once on a shared page, and then
+  // stays, keeping its undo history.
   useEffect(() => {
-    if (mode !== "off" && !bridgeRef.current) {
-      bridgeRef.current = createEditorBridge(shadowRoot, host, handleKey, (nextTool, nextColor) => {
-        setTool(nextTool);
-        setColor(nextColor);
-        // Picked here or in Excalidraw's style panel; new tabs start with it.
-        if (nextColor !== colorRef.current) {
-          colorRef.current = nextColor;
-          chrome.storage.local.set({ [STORAGE_KEY_COLOR]: nextColor });
-        }
-      });
+    if ((mode !== "off" || shared) && !bridgeRef.current) {
+      bridgeRef.current = createEditorBridge(
+        shadowRoot,
+        host,
+        handleKey,
+        (nextTool, nextColor) => {
+          setTool(nextTool);
+          setColor(nextColor);
+          // Picked here or in Excalidraw's style panel; new tabs start with it.
+          if (nextColor !== colorRef.current) {
+            colorRef.current = nextColor;
+            chrome.storage.local.set({ [STORAGE_KEY_COLOR]: nextColor });
+          }
+        },
+        () => setMode((prev) => (prev === "off" ? "browse" : prev)),
+      );
       bridgeRef.current.edit({ type: "color", color: colorRef.current });
     }
     bridgeRef.current?.setMode(mode);
-  }, [mode, shadowRoot, host, handleKey]);
+  }, [mode, shared, shadowRoot, host, handleKey, setMode]);
 
   if (mode === "off") return null;
 

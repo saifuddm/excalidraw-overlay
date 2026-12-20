@@ -1,4 +1,4 @@
-import { mayHaveAnnotations, pageKey } from "../shared/pageStore";
+import { mayHaveAnnotations, pageKey, roomOf } from "../shared/pageStore";
 import { EDITOR_PATH } from "../shared/protocol";
 
 type CaptureRegion = {
@@ -85,8 +85,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // The editor learns which page it annotates from its tab, not from the
-  // page, so one site can never open another's annotations.
+  // The editor learns which page it annotates, and the room it's shared in,
+  // from its tab, not from the page, so one site can never open another's
+  // annotations. Only the editor learns the room: the page shares the
+  // content script's DOM.
   if (message?.type === "EDITOR_HELLO") {
     const tab = sender.tab;
     if (
@@ -99,21 +101,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     const key = tokenKey(tab.id);
-    chrome.storage.session.get(key).then((stored) => {
-      sendResponse({ url: pageKey(tab.url!), token: stored[key] });
+    const url = pageKey(tab.url);
+    Promise.all([chrome.storage.session.get(key), roomOf(url).catch(() => null)]).then(([stored, room]) => {
+      sendResponse({ url, token: stored[key], room });
     });
     return true;
   }
 
+  // Whether to show the page's drawings on arrival, and whether it's shared,
+  // so its editor should run to hear of drawings that arrive later.
   if (message?.type === "PAGE_HAS_ANNOTATIONS") {
     const tab = pageTab(sender);
     if (!tab) {
-      sendResponse(false);
+      sendResponse({ annotations: false, shared: false });
       return;
     }
-    mayHaveAnnotations(pageKey(tab.url!))
-      .then(sendResponse)
-      .catch(() => sendResponse(false));
+    const url = pageKey(tab.url!);
+    Promise.all([mayHaveAnnotations(url).catch(() => false), roomOf(url).catch(() => null)]).then(
+      ([annotations, room]) => sendResponse({ annotations, shared: room !== null }),
+    );
     return true;
   }
 

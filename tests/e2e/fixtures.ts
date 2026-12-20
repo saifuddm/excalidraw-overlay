@@ -9,14 +9,37 @@ import * as Y from "yjs";
 const EXT_DIR = path.resolve(process.env.EXT_DIR ?? "release/chrome");
 const PAGES = path.join(import.meta.dirname, "pages");
 
+/**
+ * The local room server playwright.config.ts starts. `npm run test:e2e`
+ * builds the extension against it.
+ */
+export const ROOM_SERVER = "http://127.0.0.1:8790";
+
 export { expect } from "@playwright/test";
+
+/** A fresh Chromium profile with the extension loaded. */
+function launchProfile(dir: string, width = 1280) {
+  if (!fs.existsSync(path.join(EXT_DIR, "manifest.json"))) {
+    throw new Error(`No built extension in ${EXT_DIR}. Run npm run build:chrome or set EXT_DIR.`);
+  }
+  return chromium.launchPersistentContext(dir, {
+    // Chromium's new headless mode; the headless shell can't load extensions.
+    channel: "chromium",
+    viewport: { width, height: 720 },
+    args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`],
+  });
+}
 
 /**
  * `origin` serves tests/e2e/pages. `context` is a fresh Chromium profile with
  * the extension loaded, since Playwright can only load extensions into a
- * persistent context.
+ * persistent context. `person` opens another profile, as another person
+ * would, with a window this wide, and returns its tab.
  */
-export const test = base.extend<{ context: BrowserContext; page: Page }, { origin: string }>({
+export const test = base.extend<
+  { context: BrowserContext; page: Page; person: (name: string, width: number) => Promise<Page> },
+  { origin: string }
+>({
   origin: [
     async ({}, use) => {
       const server = http.createServer((req, res) => {
@@ -31,15 +54,7 @@ export const test = base.extend<{ context: BrowserContext; page: Page }, { origi
     { scope: "worker" },
   ],
   context: async ({}, use, testInfo) => {
-    if (!fs.existsSync(path.join(EXT_DIR, "manifest.json"))) {
-      throw new Error(`No built extension in ${EXT_DIR}. Run npm run build:chrome or set EXT_DIR.`);
-    }
-    const context = await chromium.launchPersistentContext(testInfo.outputPath("profile"), {
-      // Chromium's new headless mode; the headless shell can't load extensions.
-      channel: "chromium",
-      viewport: { width: 1280, height: 720 },
-      args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`],
-    });
+    const context = await launchProfile(testInfo.outputPath("profile"));
     await use(context);
     await context.close();
   },
@@ -50,7 +65,65 @@ export const test = base.extend<{ context: BrowserContext; page: Page }, { origi
       await testInfo.attach("failure", { body: await page.screenshot(), contentType: "image/png" });
     }
   },
+  person: async ({}, use, testInfo) => {
+    const people = new Map<string, Page>();
+    await use(async (name, width) => {
+      const context = await launchProfile(testInfo.outputPath(name), width);
+      const page = context.pages()[0] ?? (await context.newPage());
+      people.set(name, page);
+      return page;
+    });
+    for (const [name, page] of people) {
+      if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+        await testInfo.attach(`failure-${name}`, { body: await page.screenshot(), contentType: "image/png" });
+      }
+      await page.context().close();
+    }
+  },
 });
+
+/** A new room on the local room server. */
+export async function createRoom(): Promise<string> {
+  const response = await fetch(`${ROOM_SERVER}/api/rooms`, { method: "POST" });
+  if (response.status !== 201) throw new Error(`Couldn't create a room: ${response.status}`);
+  return ((await response.json()) as { room: string }).room;
+}
+
+/**
+ * Puts the tab's page in a room, as the Share button will, then reloads it.
+ * Opening a page made the extension create its database.
+ */
+export async function shareIn(page: Page, room: string) {
+  const context = page.context();
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const created = () =>
+    worker.evaluate(async () =>
+      (await indexedDB.databases()).some((db) => db.name === "doodlepin-v1" && db.version === 2),
+    );
+  for (let i = 0; !(await created()); i++) {
+    if (i > 50) throw new Error("the extension never created its database");
+    await sleep(100);
+  }
+  await worker.evaluate(
+    ({ url, room }) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("rooms", "readwrite");
+          tx.objectStore("rooms").put({ url, room });
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    { url: page.url(), room },
+  );
+  await page.reload();
+  await overlayReady(page);
+}
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -129,22 +202,26 @@ export async function storedPage(context: BrowserContext, url: string) {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const record = await worker.evaluate(
     (url) =>
-      new Promise<{ count: number; updated: number; updates: number[][] } | undefined>((resolve, reject) => {
-        const open = indexedDB.open("doodlepin-v1");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const tx = open.result.transaction(["pages", "updates"]);
-          const page = tx.objectStore("pages").get(url);
-          const updates = tx.objectStore("updates").getAll(IDBKeyRange.bound([url], [url, []]));
-          tx.oncomplete = () =>
-            resolve(
-              page.result && {
-                ...page.result,
-                updates: updates.result.map((entry) => Array.from(entry.update as Uint8Array)),
-              },
-            );
-        };
-      }),
+      new Promise<{ count: number; updated: number; updates: number[][]; files: string[] } | undefined>(
+        (resolve, reject) => {
+          const open = indexedDB.open("doodlepin-v1");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction(["pages", "updates", "files"]);
+            const page = tx.objectStore("pages").get(url);
+            const updates = tx.objectStore("updates").getAll(IDBKeyRange.bound([url], [url, []]));
+            const files = tx.objectStore("files").getAllKeys(IDBKeyRange.bound([url], [url, []]));
+            tx.oncomplete = () =>
+              resolve(
+                page.result && {
+                  ...page.result,
+                  updates: updates.result.map((entry) => Array.from(entry.update as Uint8Array)),
+                  files: files.result.map((key) => (key as string[])[1]),
+                },
+              );
+          };
+        },
+      ),
     url,
   );
   if (!record) return undefined;
@@ -153,6 +230,8 @@ export async function storedPage(context: BrowserContext, url: string) {
   return {
     count: record.count,
     updated: record.updated,
+    // The stored images' ids.
+    files: record.files,
     annotations: doc.getMap("annotations").toJSON() as Record<
       string,
       { anchor: { tag: string; exact: string; prefix: string; suffix: string; offset?: number; dx: number; dy: number } | null }

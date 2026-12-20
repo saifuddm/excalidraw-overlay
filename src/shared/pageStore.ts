@@ -9,6 +9,10 @@ const PAGES = "pages";
 const UPDATES = "updates";
 // Images live apart from the annotations, so an autosave writes only new ones.
 const FILES = "files";
+// The room each shared page syncs with, by page key. It lives here, not in
+// chrome.storage.local, because content scripts can read that, and a room ID
+// is all it takes to join.
+const ROOMS = "rooms";
 
 // Number of annotations, so the worker can tell whether to open the overlay
 // without loading Yjs, and when they last changed. A save counts only what
@@ -42,12 +46,16 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
-      db.createObjectStore(PAGES, { keyPath: "url" });
-      db.createObjectStore(UPDATES, { keyPath: ["url", "id"] });
-      db.createObjectStore(FILES, { keyPath: ["url", "id"] });
+      const create = (name: string, keyPath: string | string[]) => {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
+      };
+      create(PAGES, "url");
+      create(UPDATES, ["url", "id"]);
+      create(FILES, ["url", "id"]);
+      create(ROOMS, "url");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -78,6 +86,16 @@ export async function mayHaveAnnotations(url: string): Promise<boolean> {
       const record = request.result as PageRecord | undefined;
       resolve(!!record && (record.count > 0 || !record.folded));
     };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** The room a page is shared in, if any. */
+export async function roomOf(url: string): Promise<string | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(ROOMS).objectStore(ROOMS).get(url);
+    request.onsuccess = () => resolve((request.result as { room: string } | undefined)?.room ?? null);
     request.onerror = () => reject(request.error);
   });
 }
