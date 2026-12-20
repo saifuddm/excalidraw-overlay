@@ -79,8 +79,12 @@ export interface KeyInfo {
   typing: boolean;
 }
 
-/** The drawing tools the toolbar offers. Excalidraw's own shortcuts reach the rest. */
-export const TOOLS = ["selection", "rectangle", "ellipse", "arrow", "freedraw", "text", "eraser"] as const;
+/**
+ * The drawing tools the toolbar offers. Excalidraw's own shortcuts reach the
+ * rest. "eraser" is Excalidraw's, which erases whole elements; "partialEraser"
+ * is the editor's own, which cuts only the touched part of pen strokes.
+ */
+export const TOOLS = ["selection", "rectangle", "ellipse", "arrow", "freedraw", "text", "partialEraser", "eraser"] as const;
 export type Tool = (typeof TOOLS)[number];
 
 // Excalidraw's own palette. Red comes first: it's the default, because black

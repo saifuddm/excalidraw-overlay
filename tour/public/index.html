@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Doodlepin works</title>
+<style>
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, sans-serif; color: #1e1e1e; background: #fafaf9; }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 220px; }
+  h1 { font-size: 34px; margin: 0 0 8px; }
+  h2 { font-size: 22px; margin: 56px 0 12px; }
+  .lede { color: #495057; font-size: 18px; margin: 0; }
+  .diagram { display: grid; grid-template-columns: 1fr 1fr; gap: 56px 72px; margin: 28px 0 8px; }
+  .node { background: #fff; border: 1px solid #dee2e6; border-radius: 10px; padding: 14px 16px; }
+  .node h3 { margin: 0 0 4px; font-size: 16px; }
+  .node p { margin: 0; color: #495057; font-size: 14px; }
+  .node code { font-size: 12px; color: #868e96; }
+  .page { grid-column: 1 / -1; background: #f1f3f5; }
+  .code { background: #1e1e1e; color: #e9ecef; border-radius: 10px; padding: 16px 0; overflow-x: auto; font: 13.5px/1.7 ui-monospace, Menlo, monospace; }
+  .code div { white-space: pre; padding: 0 18px; width: max-content; }
+  .c { color: #868e96; }
+  ol.surprises li { margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 data-cue="title">How Doodlepin works</h1>
+  <p class="lede">Doodlepin lets you draw on any website with Excalidraw and keeps your drawings pinned to the page. Four pieces make that work.</p>
+
+  <h2>The four pieces</h2>
+  <div class="diagram">
+    <div class="node page" data-cue="content">
+      <h3>Content script</h3>
+      <p>Runs inside every page. Owns the toolbar, tells the editor where the page has scrolled, and finds the page elements each drawing is pinned to. It never loads Excalidraw.</p>
+      <code>src/content/</code>
+    </div>
+    <div class="node" data-cue="editor">
+      <h3>Editor iframe</h3>
+      <p>A transparent extension page laid over the site. Excalidraw runs here and nowhere else.</p>
+      <code>src/editor/</code>
+    </div>
+    <div class="node" data-cue="worker">
+      <h3>Service worker</h3>
+      <p>Hands out connection tokens and tells the editor which page it is annotating.</p>
+      <code>src/background/</code>
+    </div>
+    <div class="node" data-cue="layer">
+      <h3>Browse layer</h3>
+      <p>When you are not drawing, every annotation is painted into one layer that Doodlepin owns, under <code>&lt;html&gt;</code>.</p>
+      <code>src/content/browseLayer.ts</code>
+    </div>
+    <div class="node" data-cue="storage">
+      <h3>Page store</h3>
+      <p>IndexedDB on the extension's origin. One scene per page, which websites can't read.</p>
+      <code>src/shared/pageStore.ts</code>
+    </div>
+  </div>
+
+  <h2>The editor only trusts the content script</h2>
+  <p>The page and the content script share the same DOM, so a hostile page could try to talk to the editor. The editor accepts a connection only when it carries a token that the service worker handed it directly.</p>
+  <div class="code">
+    <div class="c">// src/editor/main.tsx</div>
+    <div>const tokenPromise = hello().then((info) =&gt; info?.token);</div>
+    <div>addEventListener("message", async (event) =&gt; {</div>
+    <div>  if (port || event.data?.type !== CONNECT_MESSAGE || !event.ports[0]) return;</div>
+    <div>  const token = await tokenPromise;</div>
+    <div data-cue="token-check">  if (!token || event.data.token !== token || port) return;</div>
+    <div>  port = event.ports[0];</div>
+    <div>});</div>
+  </div>
+
+  <h2>Drawings are pinned to elements, not coordinates</h2>
+  <p>When you finish a drawing, Doodlepin finds the element under its centre and saves <span data-cue="anchor-fields">a selector, the element's tag, its first 64 characters of text, and the drawing's offset from it</span>. If the page re-renders and the selector stops matching, it looks for an element with the same tag and text instead.</p>
+
+  <h2>Surprises found so far</h2>
+  <ol class="surprises">
+    <li data-cue="reset-scene"><code>api.resetScene()</code> puts back Excalidraw's white background, so the editor sets it to transparent again afterwards, or the iframe would cover the page.</li>
+    <li><code>exportToCanvas</code> ignores <code>exportScale</code> unless <code>maxWidthOrHeight</code> is set, so drawings came out half size on 2x screens.</li>
+    <li>Excalidraw hands over its API before it has loaded the saved scene. Setting a scene too early made drawings vanish.</li>
+  </ol>
+</main>
+
+<script type="application/doodlepin+json">
+{
+  "title": "How Doodlepin works",
+  "steps": [
+    {
+      "text": "Doodlepin draws on any website with Excalidraw. This tour walks through the four pieces that make it work and how they talk to each other.",
+      "draw": [{ "shape": "underline", "target": "[data-cue=title]" }]
+    },
+    {
+      "text": "The content script runs inside every page. It owns the toolbar and tracks the page, but it never loads Excalidraw itself.",
+      "draw": [{ "shape": "box", "target": "[data-cue=content]" }]
+    },
+    {
+      "text": "Excalidraw runs only in this editor iframe, a transparent extension page laid over the site. Keeping it here means pages can't break it and it can't break pages.",
+      "draw": [{ "shape": "circle", "target": "[data-cue=editor] h3" }, { "shape": "arrow", "from": "[data-cue=content]", "to": "[data-cue=editor]" }]
+    },
+    {
+      "text": "The service worker gives the editor a connection token and the page's URL. The editor never asks the page who it is.",
+      "draw": [{ "shape": "arrow", "from": "[data-cue=worker]", "to": "[data-cue=editor]" }]
+    },
+    {
+      "text": "Here's the check. A message that doesn't carry the worker's token is dropped, so a hostile page can't pose as the content script.",
+      "draw": [{ "shape": "highlight", "target": "[data-cue=token-check]" }]
+    },
+    {
+      "text": "Each drawing is pinned to the element under it, using these four facts, so it stays in place when the page scrolls, resizes, or re-renders.",
+      "draw": [{ "shape": "underline", "target": "[data-cue=anchor-fields]" }]
+    },
+    {
+      "text": "Outside drawing mode, all annotations are painted in one layer Doodlepin owns, and scenes are saved per page in storage that websites can't read.",
+      "draw": [{ "shape": "box", "target": "[data-cue=layer]" }, { "shape": "box", "target": "[data-cue=storage]" }]
+    },
+    {
+      "text": "One gotcha to remember: resetting the scene brings back Excalidraw's white background, which would cover the whole page.",
+      "draw": [{ "shape": "highlight", "target": "[data-cue=reset-scene]" }]
+    }
+  ]
+}
+</script>
+<script src="doodlepin-tour.js"></script>
+</body>
+</html>

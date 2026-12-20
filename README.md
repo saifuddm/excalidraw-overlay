@@ -71,7 +71,7 @@ Firefox lets you turn off an add-on's access to websites. If the toolbar doesn't
 One bar floats at the top center while the overlay is on. Drag it by its handle.
 
 - **Browse** gives you the page back to click, select and scroll, with your drawings shown on top.
-- **Annotate** turns the canvas on for drawing and editing, and adds the drawing tools, pen colors, and undo and redo to the bar. The pen starts red and remembers your last color; picking one with a drawing selected recolors it. Scrolling still scrolls the page. More style options appear when you select a drawing, and the controls hide while you draw.
+- **Annotate** turns the canvas on for drawing and editing, and adds the drawing tools, pen colors, and undo and redo to the bar. The pen starts red and remembers your last color; picking one with a drawing selected recolors it. Scrolling still scrolls the page. More style options appear when you select a drawing, and the controls hide while you draw. There are two erasers: **Eraser** cuts away only the part of a pen stroke it touches, and **Stroke eraser** (`E`) removes whole drawings.
 - **Capture** dims the page; drag a rectangle and the screenshot lands in the canvas, then you're back in Annotate.
 - **−** shrinks the toolbar to a small draggable icon. **×** turns the overlay off.
 
