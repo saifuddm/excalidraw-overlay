@@ -32,15 +32,11 @@ export class Room extends DurableObject<Env> {
 
   /** Connects an editor. The Worker only forwards WebSocket upgrades here. */
   async fetch(): Promise<Response> {
-    if (!this.exists()) return new Response("Room not found", { status: 404 });
-    const [client, server] = Object.values(new WebSocketPair());
+    if (!this.exists()) return refuse(CloseCode.NotFound, "Room not found");
     const sockets = this.ctx.getWebSockets();
-    if (sockets.length >= LIMITS.peers) {
-      server.accept();
-      server.close(CloseCode.RoomFull, "Room is full");
-      return new Response(null, { status: 101, webSocket: client });
-    }
+    if (sockets.length >= LIMITS.peers) return refuse(CloseCode.RoomFull, "Room is full");
 
+    const [client, server] = Object.values(new WebSocketPair());
     const taken = new Set(sockets.map(peerOf));
     let peer: number;
     do peer = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -117,10 +113,27 @@ export class Room extends DurableObject<Env> {
       try {
         ws.send(data);
       } catch {
-        // It closed meanwhile; its close event tells the others.
+        // An editor that missed an update could later compact it away, so
+        // make it reconnect and get the stored updates again.
+        try {
+          ws.close(1011, "Send failed");
+        } catch {
+          // It closed meanwhile; its close event tells the others.
+        }
       }
     }
   }
+}
+
+/**
+ * Turns a WebSocket upgrade away with a close code, which a browser can see,
+ * unlike an HTTP status.
+ */
+export function refuse(code: number, reason: string): Response {
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
 }
 
 function peerOf(ws: WebSocket): number {

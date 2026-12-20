@@ -1,4 +1,5 @@
-import { IMAGE_ID, LIMITS, ROOM_ID } from "./protocol";
+import { CloseCode, IMAGE_ID, LIMITS, ROOM_ID } from "./protocol";
+import { refuse } from "./room";
 import { sharePage } from "./share";
 
 export { Room } from "./room";
@@ -25,11 +26,12 @@ export default {
     }
 
     const socket = pathname.match(/^\/api\/rooms\/([^/]+)\/ws$/);
-    if (socket && ROOM_ID.test(socket[1])) {
+    if (socket) {
       // A WebSocket response can't take headers, and needs no CORS.
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
         return new Response("Expected a WebSocket upgrade", { status: 426 });
       }
+      if (!ROOM_ID.test(socket[1])) return refuse(CloseCode.NotFound, "Room not found");
       return env.ROOMS.getByName(socket[1]).fetch(request);
     }
 

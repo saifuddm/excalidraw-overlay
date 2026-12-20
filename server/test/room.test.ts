@@ -186,12 +186,11 @@ describe("room", () => {
     expect((await alice.closed).code).toBe(CloseCode.Unsupported);
   });
 
-  it("refuses sockets for rooms nobody created", async () => {
-    const response = await exports.default.fetch(`${BASE}/api/rooms/${"A".repeat(22)}/ws`, {
-      headers: { Upgrade: "websocket" },
-    });
-    expect(response.status).toBe(404);
-    expect(response.webSocket).toBeNull();
+  it("closes sockets for rooms nobody created with a code a browser can see", async () => {
+    for (const room of ["A".repeat(22), "not-a-room"]) {
+      const socket = await connect(room);
+      expect((await socket.closed).code).toBe(CloseCode.NotFound);
+    }
   });
 });
 

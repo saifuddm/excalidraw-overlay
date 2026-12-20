@@ -11,7 +11,9 @@ The room server for shared drawings: a Cloudflare Worker with one `Room` Durable
 - The server must not learn which site a room is about. Don't add the page's URL to any request, room name or stored field.
 - `Room` keeps no state in memory, so it can hibernate between messages. Keep per-connection data in the socket's attachment (16 KiB at most) and everything else in its SQLite storage.
 - Change the wire protocol only in `src/protocol.ts` and the README's tables, together. The extension builds on it, and `src/protocol.ts` must stay free of Workers types so the extension can import it.
-- Durable Object SQLite stores values up to 2 MB, which is why an update is capped at 1 MiB.
+- An update is capped at 4 MiB, half of the 8 MB Durable Object SQLite stores in one value. A first sync and a Compact each carry a whole document, so the cap is the largest shared page.
+- Editors deployed now can't learn new rules later. Before phase 5 encrypts a room, the room must turn away editors that don't say they can encrypt, with `CloseCode.Outdated`: an old editor would upload its plaintext document after Synced and could Compact the ciphertext away.
+- Once images are encrypted, their IDs must come from a keyed hash, not Excalidraw's SHA-1 of the file, or the server could test whether a room holds a known image.
 
 ## Testing:
 - The tests use `@cloudflare/vitest-plugin` (formerly `@cloudflare/vitest-pool-workers`) and call the Worker through `exports.default.fetch` from `cloudflare:workers`.

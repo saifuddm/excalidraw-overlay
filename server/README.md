@@ -21,7 +21,7 @@ npm run typecheck  # writes worker-configuration.d.ts from wrangler.jsonc, then 
 | Request | Response |
 | --- | --- |
 | `POST /api/rooms` | `201 {"room": "<id>"}`. A room ID is 16 random bytes in base64url (22 characters); knowing it is enough to join |
-| `GET /api/rooms/<room>/ws` | A WebSocket into the room, or `404` if nobody created it |
+| `GET /api/rooms/<room>/ws` | A WebSocket into the room. If nobody created it, the socket closes at once with `4404` |
 | `PUT /api/rooms/<room>/images/<id>` | Stores the body (up to 8 MiB) as the room's image `<id>`: `201` if new, `200` if the room already had it, which keeps the first upload |
 | `GET /api/rooms/<room>/images/<id>` | The image's bytes, as `application/octet-stream`, cached for a year |
 | `GET /r/<room>` | The share page: it says the room exists and that opening it needs the extension, or `404` |
@@ -31,7 +31,7 @@ npm run typecheck  # writes worker-configuration.d.ts from wrangler.jsonc, then 
 
 ## Wire protocol
 
-Every WebSocket message is a binary frame whose first byte is its type; numbers are big-endian unsigned 32-bit. [`src/protocol.ts`](src/protocol.ts) defines the types and limits and has no Workers types, so the extension can import it. Set the socket's `binaryType` to `"arraybuffer"`: browsers and workerd default to Blobs.
+Every WebSocket message is a binary frame whose first byte is its type; numbers are big-endian unsigned 32-bit. Editors ignore frame types they don't know, so the room can add some later. [`src/protocol.ts`](src/protocol.ts) defines the types and limits and has no Workers types, so the extension can import it. Set the socket's `binaryType` to `"arraybuffer"`: browsers and workerd default to Blobs.
 
 An editor sends:
 
@@ -55,11 +55,25 @@ On connecting, an editor gets every stored update in order, then Synced, then li
 
 Every edit reaches the room as an Update. Compact only shrinks what's stored: after merging the updates it has seen up to `seq`, an editor sends the merge, and the room swaps it in atomically under that `seq`. The merge may also hold updates after `seq`, since applying a Yjs update twice changes nothing, but only ones already sent as Updates. Another editor's merge through the same `seq` can replace it, and anything only that Compact held would be lost.
 
+An editor can only name a `seq` the room sent it, and it never learns its own updates' numbers, so it compacts the updates it got, best right after Synced. Someone drawing alone can't compact their own session; the next editor to join can.
+
 Two editors can compact at once. The room ignores a Compact whose `seq` is below its oldest stored update, since a merge through a later `seq` already holds it, and the editor stays connected. Any editor can compact for now; phase 5 adds view-only links.
 
 The text frame `ping` gets `pong` back without waking the room, for editors that want to check their connection.
 
-The room closes a socket with `1003` for a text frame, an unknown type, an empty update or a Compact for a `seq` it doesn't have; `1009` for an update over 1 MiB or presence over 16 KiB; and `1013` when 50 editors are already connected.
+An update is at most 4 MiB. A first sync and a Compact each send a whole document, so that's the largest document a room can hold, and an editor checks the size before sending one. Durable Object SQLite stores values up to 8 MB.
+
+The room refuses a socket by accepting it and closing it at once, since a browser can't see the HTTP status of a failed upgrade. Each close code says whether to reconnect:
+
+| Code | When | Reconnect |
+| --- | --- | --- |
+| `1003` | A text frame, an unknown type, an empty update, or a Compact for a `seq` the room doesn't have | Never: the same frame fails again |
+| `1009` | An update over 4 MiB or presence over 16 KiB | Never to resend it |
+| `1011` | The room couldn't send this editor a frame | With backoff, and the editor gets every stored update again |
+| `1013` | 50 editors are already connected | Later |
+| `4404` | Nobody created the room, or it's gone | Never |
+| `4426` | Reserved: the room needs a newer Doodlepin | Never; ask the user to update |
+| Anything else, such as `1006` when offline | | With backoff |
 
 ## How it's built
 
