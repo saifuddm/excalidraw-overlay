@@ -160,7 +160,7 @@ window.attacks = {
     for (const token of ["", "guess", crypto.randomUUID()]) {
       const channel = new MessageChannel();
       channel.port1.onmessage = () => received++;
-      frame.contentWindow.postMessage({ type: "excalidraw-annotate:connect", token }, "*", [channel.port2]);
+      frame.contentWindow.postMessage({ type: "doodlepin:connect", token }, "*", [channel.port2]);
       channel.port1.postMessage({ type: "page" });
     }
     await sleep(2000);

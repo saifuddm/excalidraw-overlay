@@ -8,7 +8,7 @@ const OVERLAY_Z_INDEX = "2147483000";
  */
 export function createOverlayMountPoint() {
   const host = document.createElement("div");
-  host.id = "excalidraw-annotate-root";
+  host.id = "doodlepin-root";
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
   host.style.position = "fixed";
   host.style.inset = "0";

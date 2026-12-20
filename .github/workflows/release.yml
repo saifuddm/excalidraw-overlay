@@ -44,8 +44,8 @@ jobs:
       - name: Package
         run: |
           mkdir -p artifacts
-          (cd release/chrome && zip -qr "../../artifacts/excalidraw-annotate-chrome.zip" .)
-          (cd release/firefox && zip -qr "../../artifacts/excalidraw-annotate-firefox-unsigned.zip" .)
+          (cd release/chrome && zip -qr "../../artifacts/doodlepin-chrome.zip" .)
+          (cd release/firefox && zip -qr "../../artifacts/doodlepin-firefox-unsigned.zip" .)
 
       # Mozilla signs the add-on for self-distribution (not listed on
       # addons.mozilla.org). Needs AMO_JWT_ISSUER and AMO_JWT_SECRET secrets
@@ -62,7 +62,7 @@ jobs:
           fi
           npx --yes web-ext@10 sign --source-dir release/firefox \
             --channel unlisted --artifacts-dir web-ext-artifacts
-          cp web-ext-artifacts/*.xpi "artifacts/excalidraw-annotate-firefox.xpi"
+          cp web-ext-artifacts/*.xpi "artifacts/doodlepin-firefox.xpi"
 
       # Uses docs/releases/<tag>.md as the notes when it exists, since
       # generated notes list only pull requests.

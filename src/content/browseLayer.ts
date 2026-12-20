@@ -1,7 +1,7 @@
 import type { RenderedUnit } from "../shared/protocol";
 import { OVERLAY_ATTRIBUTE } from "./anchors";
 
-export const LAYER_TAG = "excalidraw-annotate-layer";
+export const LAYER_TAG = "doodlepin-layer";
 
 interface Placed {
   unit: RenderedUnit;

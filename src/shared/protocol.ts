@@ -110,6 +110,6 @@ export type ToPage =
   // The active tool, or null for one the toolbar doesn't show, and the pen color.
   | { type: "style"; tool: Tool | null; color: string };
 
-export const CONNECT_MESSAGE = "excalidraw-annotate:connect";
+export const CONNECT_MESSAGE = "doodlepin:connect";
 
 export const EDITOR_PATH = "src/editor/editor.html";

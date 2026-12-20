@@ -20,7 +20,7 @@ test("a page can't connect to the editor or open one for itself", async ({ page,
     const channel = new MessageChannel();
     channel.port1.onmessage = () => received++;
     for (let i = 0; i < window.frames.length; i++) {
-      window.frames[i].postMessage({ type: "excalidraw-annotate:connect", token: "guess" }, "*", [channel.port2]);
+      window.frames[i].postMessage({ type: "doodlepin:connect", token: "guess" }, "*", [channel.port2]);
     }
     const own = document.createElement("iframe");
     own.src = editorUrl;
@@ -28,7 +28,7 @@ test("a page can't connect to the editor or open one for itself", async ({ page,
     await new Promise((resolve) => (own.onload = resolve));
     const second = new MessageChannel();
     second.port1.onmessage = () => received++;
-    own.contentWindow!.postMessage({ type: "excalidraw-annotate:connect", token: "guess" }, "*", [second.port2]);
+    own.contentWindow!.postMessage({ type: "doodlepin:connect", token: "guess" }, "*", [second.port2]);
     await new Promise((resolve) => setTimeout(resolve, 1500));
     own.remove();
     return { frames: window.frames.length, received };

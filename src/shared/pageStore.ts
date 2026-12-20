@@ -3,7 +3,7 @@ import type { Anchor } from "./protocol";
 
 // The editor iframe and the service worker run on the extension origin, so
 // they share this database and pages can't open it.
-const DB_NAME = "excalidraw-annotate-pages";
+const DB_NAME = "doodlepin-pages";
 const PAGES = "pages";
 // Images live apart from the scene, so an autosave writes only new ones.
 const FILES = "files";

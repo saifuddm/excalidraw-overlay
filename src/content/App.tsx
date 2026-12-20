@@ -11,9 +11,9 @@ import { useMode } from "./hooks/useMode";
 import extensionIconUrl from "../../icons/icon48.png";
 
 // A new key, so the old top-right panel's place doesn't carry over to the bar.
-const STORAGE_KEY_POSITION = "excalidraw-annotate-bar-position";
-const STORAGE_KEY_MINIMIZED = "excalidraw-annotate-toolbar-minimized";
-const STORAGE_KEY_COLOR = "excalidraw-annotate-stroke-color";
+const STORAGE_KEY_POSITION = "doodlepin-bar-position";
+const STORAGE_KEY_MINIMIZED = "doodlepin-toolbar-minimized";
+const STORAGE_KEY_COLOR = "doodlepin-stroke-color";
 
 interface AppProps {
   shadowRoot: ShadowRoot;

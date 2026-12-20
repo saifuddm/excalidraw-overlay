@@ -68,11 +68,11 @@ for (const site of SITES) {
     expect(Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)), "drift in px").toBeLessThanOrEqual(2);
 
     expect(
-      await page.evaluate(() => [...document.querySelectorAll("[data-excalidraw-annotate]")].every((e) => e.parentElement === document.documentElement)),
+      await page.evaluate(() => [...document.querySelectorAll("[data-doodlepin]")].every((e) => e.parentElement === document.documentElement)),
       "everything the extension added sits under <html>",
     ).toBe(true);
     expect(
-      await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest("[data-excalidraw-annotate]"), {
+      await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest("[data-doodlepin]"), {
         x: end.target.x + 5,
         y: Math.max(5, Math.min(715, end.target.y + 5)),
       }),
@@ -96,7 +96,7 @@ test("react.dev: client-side navigation swaps drawings, and Back restores them",
 
   await page.locator('nav a[href="/learn/thinking-in-react"]').first().click();
   await page.waitForURL(/thinking-in-react/);
-  expect(await page.evaluate(() => !!document.getElementById("excalidraw-annotate-root")), "same content script").toBe(true);
+  expect(await page.evaluate(() => !!document.getElementById("doodlepin-root")), "same content script").toBe(true);
   await expect.poll(async () => (await annotations(page)).length, { message: "the new page starts empty" }).toBe(0);
   await page.goBack();
   await expect.poll(async () => (await annotations(page)).length, { message: "Back restores it" }).toBe(1);

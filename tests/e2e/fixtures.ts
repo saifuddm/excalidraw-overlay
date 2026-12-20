@@ -68,7 +68,7 @@ export const rectOf = (page: Page, selector: string): Promise<Box> =>
 
 /** Waits for the content script to add its host to the page. */
 export async function overlayReady(page: Page) {
-  await page.waitForFunction(() => document.getElementById("excalidraw-annotate-root"));
+  await page.waitForFunction(() => document.getElementById("doodlepin-root"));
   await sleep(500);
 }
 
