@@ -34,8 +34,10 @@ import {
   TOOLS,
   type UnitBounds,
 } from "../shared/protocol";
+import { ROOM_ID } from "../../server/src/protocol";
 import { buildCaptureGroupElements, createCaptureFileData } from "./captureUtils";
 import { cutStrokes } from "./eraser";
+import { joinRoom, type Room } from "./room";
 
 const RENDER_PAD = 8;
 const ANCHOR_DELAY_MS = 200;
@@ -62,9 +64,24 @@ let annotations = doc.getMap<Frame>("annotations");
 let storedElements = doc.getMap<StoredElement>("elements");
 // Marks the document changes this editor makes from the user's edits.
 const LOCAL = Symbol("local");
+// Marks changes from the page's room. This editor stores them, like its own:
+// no other tab may have, and the room's copy needs the network.
+const REMOTE = Symbol("remote");
 // Those changes not yet stored.
 let pending: Uint8Array[] = [];
 let channel: BroadcastChannel | null = null;
+// The page's room, when it's shared.
+let room: Room | null = null;
+// The version of each element when it last matched the document. A newer
+// one is the user's edit, not yet written.
+let matched = new Map<string, number>();
+// Elements whose changes from elsewhere wait, because the user is editing
+// them. The scene shows them once the user's edit is written or the gesture
+// ends without one.
+let deferred = new Set<string>();
+// Whether the document has annotations, so the page hears when the first arrives.
+let drawn = false;
+let renderTimer = 0;
 // Where each annotation's origin is in the scene.
 let origins = new Map<string, Point>();
 // The anchors the page was last told to find.
@@ -100,6 +117,9 @@ let reportedStyle = "";
 // The partial eraser's gesture: its pointer, where it last was, and the scene
 // before it began.
 let erasing: { pointerId: number; last: Point; before: readonly ExcalidrawElement[] } | null = null;
+// Changes from elsewhere that arrive while erasing, shown once it ends:
+// the erase becomes one undo step of the whole scene, which mustn't hold them.
+let afterErasing = { keys: new Set<string>(), ids: new Set<string>() };
 
 const post = (message: ToPage, transfer: Transferable[] = []) =>
   port?.postMessage(message, transfer);
@@ -208,12 +228,37 @@ const byIndex = (a: ExcalidrawElement, b: ExcalidrawElement) =>
   a.index === b.index ? (a.id < b.id ? -1 : 1) : (a.index ?? "") < (b.index ?? "") ? -1 : 1;
 
 /**
+ * The elements in a drag, resize, rotation, new stroke or text edit, with
+ * the rest of their annotations.
+ */
+function gestureIds() {
+  const appState = api!.getAppState();
+  const ids = new Set<string>();
+  if (appState.newElement) ids.add(appState.newElement.id);
+  if (appState.editingTextElement) ids.add(appState.editingTextElement.id);
+  if (appState.selectedElementsAreBeingDragged || appState.isResizing || appState.isRotating) {
+    for (const id of Object.keys(appState.selectedElementIds)) ids.add(id);
+  }
+  if (ids.size === 0) return ids;
+  for (const elements of getUnits().values()) {
+    if (elements.some((element) => ids.has(element.id))) for (const element of elements) ids.add(element.id);
+  }
+  return ids;
+}
+
+/**
  * Shows changes to the document in the scene: the annotations in keys, with
  * all their elements, and the elements in ids. These aren't the user's edits
- * here, so they stay out of undo history.
+ * here, so they stay out of undo history. Elements the user is editing keep
+ * the user's version until it's written, which then wins.
  */
 function showChanges(keys: Set<string>, ids: Set<string>) {
   if (!api) return;
+  if (erasing) {
+    for (const key of keys) afterErasing.keys.add(key);
+    for (const id of ids) afterErasing.ids.add(id);
+    return;
+  }
   for (const key of keys) {
     // Another tab placed it, so it isn't waiting on this one.
     awaiting.delete(key);
@@ -226,10 +271,16 @@ function showChanges(keys: Set<string>, ids: Set<string>) {
     for (const [id, value] of storedElements) if (value.annotation === key) ids.add(id);
   }
   const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const gesture = gestureIds();
   const changed: ExcalidrawElement[] = [];
   for (const id of ids) {
     const value = storedElements.get(id);
     const element = scene.get(id);
+    if (element && !element.isDeleted && (gesture.has(id) || matched.get(id) !== element.version)) {
+      deferred.add(id);
+      ids.delete(id);
+      continue;
+    }
     if (!value) {
       if (element && !element.isDeleted) scene.set(id, newElementWith(element, { isDeleted: true }));
       continue;
@@ -237,6 +288,7 @@ function showChanges(keys: Set<string>, ids: Set<string>) {
     const origin = origins.get(value.annotation)!;
     // A newer version than the scene's, so Excalidraw redraws it.
     const version = (element?.version ?? 0) + 1;
+    matched.set(id, version);
     changed.push({ ...value, x: value.x + origin.x, y: value.y + origin.y, version } as unknown as ExcalidrawElement);
   }
   // restoreElements renumbers indices that aren't in order.
@@ -257,7 +309,36 @@ function showChanges(keys: Set<string>, ids: Set<string>) {
   }
   savedVersion = getSceneVersion(api.getSceneElementsIncludingDeleted());
   postAnchors();
-  if (mode === "browse") void renderUnits();
+  renderSoon();
+}
+
+/**
+ * Shows the deferred changes to elements the user is no longer editing: the
+ * gesture ended without an edit, or the edit is written, and wins.
+ */
+function showDeferred() {
+  if (!api || deferred.size === 0) return;
+  const gesture = gestureIds();
+  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const ready = new Set<string>();
+  for (const id of deferred) {
+    const element = scene.get(id);
+    if (gesture.has(id)) continue;
+    // Deleted here: wait until the delete is written.
+    if (!element || element.isDeleted ? storedElements.has(id) : matched.get(id) !== element.version) continue;
+    deferred.delete(id);
+    ready.add(id);
+  }
+  if (ready.size > 0) showChanges(new Set(), ready);
+}
+
+/** Redraws Browse mode soon, once for changes that arrive together. */
+function renderSoon() {
+  if (mode !== "browse" || renderTimer) return;
+  renderTimer = window.setTimeout(() => {
+    renderTimer = 0;
+    void renderUnits();
+  }, 100);
 }
 
 /** The images elements use. */
@@ -281,8 +362,14 @@ function fold(updates: Uint8Array[]) {
   };
 }
 
-/** Shows changes another tab made, as they arrive. */
+/**
+ * Shows changes another tab or the room made, as they arrive, and tells the
+ * page when the first annotation arrives, so a tab with the overlay off
+ * shows it.
+ */
 function onTransaction(transaction: Y.Transaction) {
+  const wasDrawn = drawn;
+  drawn = heldIn(storedElements).size > 0;
   if (transaction.origin === LOCAL) return;
   // The keys each map changed, which include deleted ones.
   const changed = (map: object) =>
@@ -290,6 +377,7 @@ function onTransaction(transaction: Y.Transaction) {
   const keys = changed(annotations);
   const ids = changed(storedElements);
   if (keys.size > 0 || ids.size > 0) showChanges(keys, ids);
+  if (drawn && !wasDrawn) post({ type: "show" });
 }
 
 /**
@@ -335,8 +423,11 @@ function writeEdits(departing: boolean) {
         if (!same(frame, next)) annotations.set(key, next);
       }
       for (const element of elements) {
+        // The document has a newer version, deferred while the user edits.
+        if (deferred.has(element.id) && matched.get(element.id) === element.version) continue;
         const value = storedElements.get(element.id);
         const next = toStored(element, key, origin, value);
+        matched.set(element.id, element.version);
         if (same(value, next)) continue;
         storedElements.set(element.id, next);
         // Another tab may have deleted the image since, as with an undone
@@ -356,15 +447,19 @@ function writeEdits(departing: boolean) {
     for (const key of awaiting) if (!units.has(key)) awaiting.delete(key);
   }, LOCAL);
   postAnchors();
+  showDeferred();
   if (pending.length === earlier) return;
   for (const id of newFileIds) unsavedFileIds.add(id);
-  // Other tabs hear each change once, now, since a closing tab may not get
-  // to store it first. The images come along, so they show at once.
+  // Other tabs and the room hear each change once, now, since a closing tab
+  // may not get to store it first, and the room stores it too. The images
+  // come along, so they show at once; the room gets them first.
   const files = api!.getFiles();
+  const update = Y.mergeUpdates(pending.slice(earlier));
   channel?.postMessage({
-    update: Y.mergeUpdates(pending.slice(earlier)),
+    update,
     files: [...newFileIds].flatMap((id) => (files[id] ? [files[id]] : [])),
   });
+  room?.send(update);
 }
 
 function pinViewport() {
@@ -431,9 +526,10 @@ function followAnchors(positions: Record<string, Point | null>) {
   api.updateScene({
     elements: api.getSceneElementsIncludingDeleted().map((element) => {
       const shift = shifts.get(storedElements.get(element.id)?.annotation ?? unitOf.get(element.id) ?? "");
-      return shift
-        ? newElementWith(element, { x: element.x + shift.x, y: element.y + shift.y })
-        : element;
+      if (!shift) return element;
+      const next = newElementWith(element, { x: element.x + shift.x, y: element.y + shift.y });
+      if (matched.get(element.id) === element.version) matched.set(element.id, next.version);
+      return next;
     }),
     // Following the page isn't an edit, so it stays out of undo history
     // and doesn't make the scene need saving.
@@ -490,23 +586,33 @@ function save(departing = false) {
   return saving;
 }
 
+function saveSoon() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void save());
+}
+
 async function saveNow(departing: boolean) {
-  if (!api || !url || !loaded || !(dirty || (departing && awaiting.size > 0))) return;
-  dirty = false;
-  writeEdits(departing);
-  // A tab that only shows annotations has nothing to store.
-  if (pending.length === 0) return;
+  if (!api || !url || !loaded) return;
+  if (dirty || (departing && awaiting.size > 0)) {
+    dirty = false;
+    writeEdits(departing);
+  }
+  // A tab that only shows annotations from other tabs has nothing to store.
+  if (pending.length === 0 && unsavedFileIds.size === 0) return;
+  // Changes from the room can arrive while this one stores.
+  const updates = pending.length;
+  const fileIds = [...unsavedFileIds];
   const files = api.getFiles();
-  const newFiles = [...unsavedFileIds].flatMap((id) => (files[id] ? [files[id]] : []));
+  const newFiles = fileIds.flatMap((id) => (files[id] ? [files[id]] : []));
   const count = heldIn(storedElements).size;
   try {
-    await savePage(url, Y.mergeUpdates(pending), count, newFiles);
+    await savePage(url, updates > 0 ? Y.mergeUpdates(pending.slice(0, updates)) : null, count, newFiles);
   } catch (error) {
     dirty = true;
     throw error;
   }
-  pending = [];
-  unsavedFileIds = new Set();
+  pending = pending.slice(updates);
+  for (const id of fileIds) unsavedFileIds.delete(id);
   // Fold to delete images nothing uses, and to confirm that no other tab's
   // annotations remain when this one has none left.
   if (releasedImage || count === 0) {
@@ -562,10 +668,10 @@ async function renderUnits() {
   post({ type: "render", units }, units.map((unit) => unit.bitmap));
 }
 
-/** The page URL and connection token, from the service worker. */
+/** The page URL, its room and the connection token, from the service worker. */
 async function hello() {
   return (await chrome.runtime.sendMessage({ type: "EDITOR_HELLO" })) as
-    | { url: string; token: string }
+    | { url: string; token: string; room: string | null }
     | undefined;
 }
 
@@ -575,7 +681,10 @@ async function loadCurrentPage() {
   loaded = false;
   channel?.close();
   channel = null;
-  const nextUrl = (await hello())?.url ?? null;
+  room?.close();
+  room = null;
+  const page = await hello();
+  const nextUrl = page?.url ?? null;
   const nextDoc = new Y.Doc();
   // Images from other tabs that arrive before the scene is up.
   const received: BinaryFileData[] = [];
@@ -614,7 +723,14 @@ async function loadCurrentPage() {
   unsavedFileIds = new Set();
   releasedImage = false;
   doc.on("update", (update: Uint8Array, origin: unknown) => {
-    if (origin === LOCAL) pending.push(update);
+    if (origin === LOCAL) {
+      pending.push(update);
+    } else if (origin === REMOTE) {
+      // Yjs passes only what was new here: a change another tab already
+      // sent over the channel, and stores itself, isn't stored twice.
+      pending.push(update);
+      saveSoon();
+    }
   });
   dirty = false;
   api!.resetScene();
@@ -628,14 +744,50 @@ async function loadCurrentPage() {
   staged = new Map();
   awaiting = new Set();
   known = new Map();
+  matched = new Map();
+  deferred = new Set();
+  // An erase begun on the last page would put back its scene when it ends.
+  erasing = null;
+  afterErasing = { keys: new Set(), ids: new Set() };
   postedAnchors = null;
   showChanges(new Set(annotations.keys()), new Set(storedElements.keys()));
+  drawn = heldIn(storedElements).size > 0;
   doc.on("afterTransaction", onTransaction);
   api!.history.clear();
   loaded = true;
   pinViewport();
   post({ type: "ready" });
   if (mode === "browse") void renderUnits();
+  // Joins once the stored drawings are loaded, so it sends the room what it lacks.
+  if (url && page?.room && ROOM_ID.test(page.room)) {
+    room = joinRoom(page.room, doc, {
+      files: () => api!.getFiles(),
+      receive(update, files) {
+        api!.addFiles(files);
+        // Store the images an element starts using with the update, so
+        // storage never holds an element without its image: downloaded ones,
+        // and ones still on screen that folding may have deleted from storage,
+        // as when the room undoes a delete.
+        const used = new Set<string>(files.map((file) => file.id));
+        const onElements = (event: Y.YMapEvent<StoredElement>) =>
+          event.changes.keys.forEach((change, id) => {
+            const fileId = storedElements.get(id)?.fileId;
+            const before = (change.oldValue as StoredElement | undefined)?.fileId;
+            if (typeof fileId === "string" && fileId !== before) used.add(fileId);
+          });
+        storedElements.observe(onElements);
+        try {
+          Y.applyUpdate(nextDoc, update, REMOTE);
+        } finally {
+          storedElements.unobserve(onElements);
+        }
+        for (const id of used) unsavedFileIds.add(id);
+        // A replay that changes nothing can still bring images storage lacks.
+        if (files.length > 0) saveSoon();
+      },
+      stopped: (message) => api!.setToast({ message, closable: true, duration: Infinity }),
+    });
+  }
 }
 
 function handleMessage(message: ToEditor) {
@@ -799,12 +951,16 @@ function finishErasing() {
   erasing = null;
   document.body.classList.remove("gesturing");
   const after = api.getSceneElementsIncludingDeleted();
-  if (after === before) return;
-  // Excalidraw records only changes it saw committed, and the cuts were
-  // not. So the scene goes back to where the gesture began, unrecorded,
-  // then to its end, recorded.
-  api.updateScene({ elements: before, captureUpdate: CaptureUpdateAction.NEVER });
-  api.updateScene({ elements: after, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  if (after !== before) {
+    // Excalidraw records only changes it saw committed, and the cuts were
+    // not. So the scene goes back to where the gesture began, unrecorded,
+    // then to its end, recorded.
+    api.updateScene({ elements: before, captureUpdate: CaptureUpdateAction.NEVER });
+    api.updateScene({ elements: after, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }
+  const { keys, ids } = afterErasing;
+  afterErasing = { keys: new Set(), ids: new Set() };
+  if (keys.size > 0 || ids.size > 0) showChanges(keys, ids);
 }
 
 // The partial eraser is a custom tool, which Excalidraw leaves to its host:
@@ -933,6 +1089,9 @@ createRoot(document.getElementById("root")!).render(
         window.clearTimeout(saveTimer);
         saveTimer = window.setTimeout(() => void save());
       }
+      // After the check above, which would miss an edit the scene took in
+      // while showing these.
+      if (!gesture) showDeferred();
     }}
   />,
 );

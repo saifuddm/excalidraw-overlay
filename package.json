@@ -12,7 +12,7 @@
     "build:tour": "vite build --config tour/vite.config.ts",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "test:e2e": "npm run build:chrome && playwright test --project=e2e",
+    "test:e2e": "VITE_DOODLEPIN_SERVER=http://127.0.0.1:8790 npm run build:chrome && playwright test --project=e2e",
     "test:sites": "npm run build:chrome && playwright test --project=sites"
   },
   "dependencies": {

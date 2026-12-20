@@ -35,7 +35,13 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
       - run: npm ci
+      # The e2e tests start the room server with wrangler dev.
+      - run: npm ci
+        working-directory: server
       - run: npx playwright install --with-deps chromium
       # Builds release/chrome, which the security checks reuse.
       - run: npm run test:e2e

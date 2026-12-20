@@ -117,11 +117,11 @@ npm run lint
 npm run typecheck
 npm run build:chrome   # production build in release/chrome
 npm run build:firefox  # production build in release/firefox
-npm run test:e2e       # builds release/chrome, then runs the Playwright tests in tests/e2e
+npm run test:e2e       # builds release/chrome against a local room server, then runs the Playwright tests in tests/e2e
 npm run test:sites     # the same checks on live sites; run by hand, not in CI
 ```
 
-The tests need Playwright's Chromium once: `npx playwright install chromium`.
+The tests need Playwright's Chromium once: `npx playwright install chromium`. The e2e tests also start the room server with `wrangler dev` on port 8790, so run `npm ci` in `server/` first. That leaves `release/chrome` built against the local server, so rebuild with `npm run build:chrome` before loading it to share.
 
 Load `release/chrome` with **Load unpacked** in `chrome://extensions`. For Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and pick `release/firefox/manifest.json`.
 
@@ -132,9 +132,9 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), [`@excalidraw/ex
 | Path | Contents |
 | --- | --- |
 | `src/content/` | The content script: toolbar, modes, capture, anchoring drawings to page elements, the Browse layer, and the bridge to the editor. It doesn't load Excalidraw |
-| `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll. It keeps each page's drawings in a [Yjs](https://yjs.dev) document, autosaves it, and syncs it with other tabs on the page |
+| `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll. It keeps each page's drawings in a [Yjs](https://yjs.dev) document, autosaves it, and syncs it with other tabs on the page and, for a shared page, its room |
 | `src/shared/` | The message protocol and per-page storage |
-| `src/background/service-worker.ts` | Tab capture, the editor's connection token, and whether a page has drawings |
+| `src/background/service-worker.ts` | Tab capture, the editor's connection token and room, and whether a page has drawings |
 | `src/popup/` | The toolbar popup |
 | `src/options/guide.html` | The usage guide |
 | `server/` | The room server for shared drawings, a Cloudflare Worker with its own package; see [`server/README.md`](server/README.md) |

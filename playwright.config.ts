@@ -15,4 +15,12 @@ export default defineConfig({
     // Loads live sites, which change without notice: run by hand only.
     { name: "sites", testDir: "tests/sites" },
   ],
+  // The room server, with local storage only. `npm run test:e2e` builds the
+  // extension against it (ROOM_SERVER in tests/e2e/fixtures.ts).
+  webServer: {
+    command: "npm run dev --prefix server -- --ip 127.0.0.1 --port 8790",
+    url: "http://127.0.0.1:8790/",
+    reuseExistingServer: !process.env.CI,
+    env: { WRANGLER_SEND_METRICS: "false" },
+  },
 });

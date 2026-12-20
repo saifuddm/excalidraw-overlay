@@ -118,6 +118,9 @@ export type EditAction = Extract<ToEditor, { type: "tool" | "color" | "history" 
 export type ToPage =
   // The page's scene has loaded; the editor can take input.
   | { type: "ready" }
+  // The page got its first annotation from another tab or its room, so a
+  // tab with the overlay off shows it.
+  | { type: "show" }
   | { type: "anchors"; anchors: Record<string, Anchor | null> }
   | { type: "anchorRequest"; units: UnitBounds[] }
   | { type: "render"; units: RenderedUnit[] }
