@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Look-alikes</title>
+<style>
+  body { margin: 0; font: 16px/24px sans-serif; background: #fff; color: #111; }
+  #pad { height: 120px; }
+  .changed #pad { height: 270px; }
+  main { margin-left: 360px; width: 600px; }
+  .tools { display: flex; gap: 40px; }
+  .tools > * { width: 80px; height: 40px; background: #e5e7eb; border: 0; padding: 0; }
+  #long { margin: 30px 0; height: 40px; line-height: 40px; white-space: nowrap; }
+  .row { margin-bottom: 30px; }
+  .row p { margin: 0 0 8px; }
+  .row button { width: 100px; height: 32px; font: inherit; }
+</style>
+<script>
+  // #changed is another copy of the page, with everything 150px lower.
+  if (location.hash === "#changed") document.documentElement.classList.add("changed");
+</script>
+</head>
+<body>
+  <div id="pad"></div>
+  <main>
+    <div class="tools">
+      <button hidden aria-label="Search"></button><button id="search" aria-label="Search"></button>
+      <div class="more" aria-label="More"></div><div class="more" aria-label="More"></div>
+    </div>
+    <div id="long"></div>
+    <div class="row"><p>Alice: This is a standard message that ends the same way.</p><button>Reply</button></div>
+    <div class="row"><p>Bob: This is a standard message that ends the same way.</p><button>Reply</button></div>
+  </main>
+  <script>
+    // The emoji's surrogate pair straddles the anchor's 64-character quote.
+    document.getElementById("long").textContent = "a".repeat(63) + "\u{1F600} hello";
+  </script>
+</body>
+</html>

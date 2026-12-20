@@ -34,8 +34,11 @@ export interface Anchor {
   // element, which pick between elements with the same quote.
   prefix: string;
   suffix: string;
-  // The offset of the annotation's top-left corner from the element's border
-  // box, in CSS pixels.
+  // For a drawing over the element's text, the character under its centre,
+  // counted in non-whitespace UTF-16 units from the start of the text.
+  offset?: number;
+  // The offset of the annotation's top-left corner from that character's
+  // box or, without one, the element's border box, in CSS pixels.
   dx: number;
   dy: number;
 }

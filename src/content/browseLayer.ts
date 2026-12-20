@@ -1,5 +1,5 @@
 import type { RenderedUnit } from "../shared/protocol";
-import { OVERLAY_ATTRIBUTE } from "./anchors";
+import { OVERLAY_ATTRIBUTE, referencePoint, type Target } from "./anchors";
 
 export const LAYER_TAG = "doodlepin-layer";
 
@@ -57,7 +57,7 @@ function findClippers(element: Element): Clipper[] {
  * inside nested scroll panes, and reflow, are handled once per frame, and
  * annotations are clipped to the panes their anchors sit in.
  */
-export function createBrowseLayer(resolve: (unit: RenderedUnit) => Element | null) {
+export function createBrowseLayer(resolve: (unit: RenderedUnit) => Target | null) {
   const host = document.createElement(LAYER_TAG);
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
   for (const [name, value] of Object.entries({
@@ -94,8 +94,8 @@ export function createBrowseLayer(resolve: (unit: RenderedUnit) => Element | nul
 
   function measure(item: Placed, layer: DOMRect): Placement {
     const { unit } = item;
-    const anchorElement = unit.anchor ? resolve(unit) : null;
-    if (!anchorElement || !unit.anchor) {
+    const target = unit.anchor ? resolve(unit) : null;
+    if (!target || !unit.anchor) {
       // Document coordinates, relative to where the layer sits in the document.
       return {
         left: unit.x - unit.pad - (layer.left + window.scrollX),
@@ -105,12 +105,14 @@ export function createBrowseLayer(resolve: (unit: RenderedUnit) => Element | nul
       };
     }
     // Hidden anchors, such as in a closed <details>, hide their annotation.
-    if (anchorElement.getClientRects().length === 0) {
+    const anchorElement = target.element;
+    const point = anchorElement.getClientRects().length > 0 ? referencePoint(target) : null;
+    if (!point) {
       return { left: 0, top: 0, clip: null, visible: false };
     }
     const rect = anchorElement.getBoundingClientRect();
-    const left = rect.left + unit.anchor.dx - unit.pad;
-    const top = rect.top + unit.anchor.dy - unit.pad;
+    const left = point.x + unit.anchor.dx - unit.pad;
+    const top = point.y + unit.anchor.dy - unit.pad;
     let box = { left, top, right: left + unit.width, bottom: top + unit.height };
     let clipped = false;
     for (const { element: ancestor, x, y } of getClippers(anchorElement)) {

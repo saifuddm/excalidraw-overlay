@@ -14,24 +14,43 @@ const CONTEXT_LENGTH = 32;
 /**
  * Walks the page's text nodes, as in the DOM: script and style source isn't
  * page text, and rendered text (innerText) changes with layout and width.
+ * With `elements`, it stops at elements too, which hold no text themselves.
  */
-const textWalker = (root: Node) =>
-  document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (node) =>
-    /^(script|style|noscript)$/.test(node.parentElement?.localName ?? "")
-      ? NodeFilter.FILTER_REJECT
-      : NodeFilter.FILTER_ACCEPT,
+const textWalker = (root: Node, elements = false) =>
+  document.createTreeWalker(
+    root,
+    elements ? NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT : NodeFilter.SHOW_TEXT,
+    (node) =>
+      node.nodeType === Node.TEXT_NODE && /^(script|style|noscript)$/.test(node.parentElement?.localName ?? "")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
   );
+
+/** Cuts text to `limit` UTF-16 units without splitting a surrogate pair, half of which saving would garble. */
+const cut = (text: string, limit: number) => text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
 
 /**
  * Up to `limit` characters of the text in the nodes `next` returns, with
  * whitespace collapsed and trimmed. It reads only as much as it needs, a
  * character at a time, since one text node can hold megabytes. Reading
  * backwards takes the end of the text, returned in page order.
+ *
+ * Until it finds text, what it returns depends only on the node it's at.
+ * `memo` keeps that for each such node, so reads from many elements with
+ * only whitespace or empty elements between them, such as a grid of icons,
+ * don't each walk the whole gap.
  */
-function read(next: () => Node | null, limit: number, backwards = false) {
+function read(next: () => Node | null, limit: number, backwards = false, memo?: Map<Node, string>) {
   let text = "";
   let space = false;
+  const blank: Node[] = [];
+  let known: string | undefined;
   for (let node = next(); node && text.length < limit; node = next()) {
+    if (!text && memo) {
+      known = memo.get(node);
+      if (known !== undefined) break;
+      blank.push(node);
+    }
     const value = node.nodeValue ?? "";
     for (let i = 0; i < value.length && text.length < limit; i++) {
       const char = value[backwards ? value.length - 1 - i : i];
@@ -43,9 +62,13 @@ function read(next: () => Node | null, limit: number, backwards = false) {
       }
     }
   }
-  text = text.slice(0, limit);
-  // Reversing UTF-16 units puts surrogate pairs, read low half first, back in order.
-  return backwards ? text.split("").reverse().join("") : text;
+  // Read backwards, a surrogate pair comes low half first: a cut one ends in
+  // a low half, and reversing the units puts whole ones back in order.
+  known ??= backwards
+    ? text.slice(0, limit).replace(/[\uDC00-\uDFFF]$/, "").split("").reverse().join("")
+    : cut(text, limit);
+  for (const node of blank) memo?.set(node, known);
+  return known;
 }
 
 /**
@@ -60,7 +83,7 @@ function quoteOf(element: Element) {
   const label = ["alt", "aria-label", "title"]
     .map((name) => element.getAttribute(name)?.replace(/\s+/g, " ").trim())
     .find(Boolean);
-  if (label) return label.slice(0, QUOTE_LENGTH);
+  if (label) return cut(label, QUOTE_LENGTH);
   const src = element.getAttribute("src");
   if (!src) return "";
   try {
@@ -71,15 +94,18 @@ function quoteOf(element: Element) {
   }
 }
 
-/** The text just before an element and just after it. */
-function contextOf(element: Element) {
-  const walker = textWalker(document.body);
+/**
+ * The text just before an element and just after it. Calls made while the
+ * page can't change can share `memos`.
+ */
+function contextOf(element: Element, memos?: { before: Map<Node, string>; after: Map<Node, string> }) {
+  const walker = textWalker(document.body, true);
   walker.currentNode = element;
-  const prefix = read(() => walker.previousNode(), CONTEXT_LENGTH, true);
+  const prefix = read(() => walker.previousNode(), CONTEXT_LENGTH, true, memos?.before);
   let last: Node = element;
   while (last.lastChild) last = last.lastChild;
   walker.currentNode = last;
-  const suffix = read(() => walker.nextNode(), CONTEXT_LENGTH);
+  const suffix = read(() => walker.nextNode(), CONTEXT_LENGTH, false, memos?.after);
   return { prefix, suffix };
 }
 
@@ -87,7 +113,7 @@ function contextOf(element: Element) {
  * The innermost element nested in this one that has the same tag, quote
  * and context, such as a <div> whose only content is another <div>. An
  * anchor can't tell them apart, so it always names the innermost, which
- * resolveAnchor prefers.
+ * resolving prefers.
  */
 function innermost(element: Element, exact: string, prefix: string, suffix: string) {
   const walker = textWalker(element);
@@ -101,15 +127,99 @@ function innermost(element: Element, exact: string, prefix: string, suffix: stri
   return element;
 }
 
-export function documentPosition(element: Element): Point {
-  const rect = element.getBoundingClientRect();
-  return { x: rect.left + window.scrollX, y: rect.top + window.scrollY };
+const isSpace = (char: string) => /\s/.test(char);
+
+/**
+ * Where in an element's text the character under a point is, counted in
+ * non-whitespace UTF-16 units from its start, or undefined when the point
+ * isn't over its text. Whitespace doesn't count, so another copy that
+ * indents or wraps its markup differently counts the same.
+ */
+function offsetAt(element: Element, x: number, y: number) {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  const node = caret?.offsetNode;
+  if (!caret || !(node instanceof Text) || !element.contains(node)) return undefined;
+  const value = node.data;
+  // The caret falls between the character under the point and a neighbour.
+  const index = [caret.offset, caret.offset - 1].find((i) => {
+    if (i < 0 || i >= value.length || isSpace(value[i])) return false;
+    const rect = charRange(node, i).getBoundingClientRect();
+    return rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom;
+  });
+  if (index === undefined) return undefined;
+  const walker = textWalker(element);
+  let offset = 0;
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const data = text.nodeValue ?? "";
+    const end = text === node ? index : data.length;
+    for (let i = 0; i < end; i++) if (!isSpace(data[i])) offset++;
+    if (text === node) return offset;
+  }
+  return undefined;
+}
+
+/** A range over one character, both halves of a surrogate pair included. */
+function charRange(node: Text, index: number) {
+  if (/[\uDC00-\uDFFF]/.test(node.data[index]) && index > 0) index--;
+  const range = document.createRange();
+  range.setStart(node, index);
+  range.setEnd(node, Math.min(node.length, index + (/[\uD800-\uDBFF]/.test(node.data[index]) ? 2 : 1)));
+  return range;
+}
+
+/** The character at an offset from offsetAt, or null when the text is shorter. */
+function charAt(element: Element, offset: number) {
+  const walker = textWalker(element);
+  let count = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const data = node.nodeValue ?? "";
+    for (let i = 0; i < data.length; i++) {
+      if (isSpace(data[i])) continue;
+      if (count === offset) return { node: node as Text, index: i };
+      count++;
+    }
+  }
+  return null;
 }
 
 /**
- * Anchors an annotation to the page element under its centre. Annotations
- * over the bare page, or outside the viewport, get none and keep document
- * coordinates.
+ * What an anchor resolves to: its element and, for an anchor on its text,
+ * the character its drawing is placed from.
+ */
+export interface Target {
+  element: Element;
+  char: { node: Text; index: number } | null;
+}
+
+/** Whether a target still stands for the anchor it was resolved from. */
+export const isCurrent = ({ element, char }: Target) =>
+  element.isConnected && (!char || (element.contains(char.node) && char.index < char.node.length));
+
+/**
+ * The viewport point an anchored drawing is placed from: its character's
+ * top-left, so it follows its word when the text wraps another way, or
+ * else the element's. Null when the character isn't shown.
+ */
+export function referencePoint({ element, char }: Target): Point | null {
+  if (!char) {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  }
+  const rects = charRange(char.node, char.index).getClientRects();
+  return rects.length > 0 ? { x: rects[0].left, y: rects[0].top } : null;
+}
+
+/** Whether two anchors find the same target, whatever their offsets from it. */
+export const findsSame = (a: Anchor | null, b: Anchor | null) =>
+  a === b ||
+  (a !== null && b !== null && a.tag === b.tag && a.exact === b.exact &&
+    a.prefix === b.prefix && a.suffix === b.suffix && a.offset === b.offset);
+
+/**
+ * Anchors an annotation to the page element under its centre and, when
+ * that's over the element's text, to the character there. Annotations over
+ * the bare page, or outside the viewport, get none and keep document
+ * coordinates. The page's hit testing must be able to reach its content.
  */
 export function createAnchor(bounds: UnitBounds): Anchor | null {
   const x = bounds.x + bounds.width / 2 - window.scrollX;
@@ -128,14 +238,24 @@ export function createAnchor(bounds: UnitBounds): Anchor | null {
   }
   const { prefix, suffix } = contextOf(element);
   element = innermost(element, exact, prefix, suffix);
-  const position = documentPosition(element);
+  // A drawing around the whole element, like a box around a button, marks
+  // the element rather than the text under its centre.
+  const box = element.getBoundingClientRect();
+  const encloses =
+    bounds.x <= box.left + window.scrollX && bounds.y <= box.top + window.scrollY &&
+    bounds.x + bounds.width >= box.right + window.scrollX && bounds.y + bounds.height >= box.bottom + window.scrollY;
+  const offset = encloses ? undefined : offsetAt(element, x, y);
+  const target = { element, char: offset === undefined ? null : charAt(element, offset) };
+  const point = referencePoint(target);
+  if (!point) return null;
   return {
     tag: element.tagName,
     exact,
     prefix,
     suffix,
-    dx: bounds.x - position.x,
-    dy: bounds.y - position.y,
+    ...(target.char ? { offset } : {}),
+    dx: bounds.x - (point.x + window.scrollX),
+    dy: bounds.y - (point.y + window.scrollY),
   };
 }
 
@@ -152,30 +272,77 @@ const sharedEnd = (a: string, b: string) => {
 };
 
 /**
- * Finds the element an anchor quotes. When several elements with its tag
- * have the same quote, such as a row of Reply buttons, the one whose
- * surrounding text matches the anchor's longest wins: the innermost of
- * nested ones, and otherwise the first in page order.
+ * Picks an anchor's element from those, in page order, with its tag and
+ * quote. The text around it scores each: the characters it shares with the
+ * anchor's, plus one for each side that matches exactly, so an element at
+ * the end of the page beats one that only shares its prefix. Of the best,
+ * nested twins count as the innermost; then a sole visible one wins. When
+ * the best still can't be told apart, it resolves to none, and the drawing
+ * keeps its page position instead of jumping to the first.
  */
-export function resolveAnchor(anchor: Anchor): Element | null {
-  if (!anchor.exact) return null;
-  const candidates = document.getElementsByTagName(anchor.tag);
-  const matches: Element[] = [];
-  for (let i = 0; i < candidates.length; i++) {
-    const candidate = candidates[i];
-    if (quoteOf(candidate) === anchor.exact && !isOverlay(candidate)) matches.push(candidate);
-  }
+function pick(matches: Element[], anchor: Anchor, contextOf: (element: Element) => { prefix: string; suffix: string }) {
   if (matches.length < 2) return matches[0] ?? null;
-  let best = matches[0];
-  let bestScore = -1;
-  for (const match of matches) {
+  const scores = matches.map((match) => {
     const { prefix, suffix } = contextOf(match);
-    const score = sharedEnd(prefix, anchor.prefix) + sharedStart(suffix, anchor.suffix);
-    // Matches come in page order, so a nested one comes after the one around it.
-    if (score > bestScore || (score === bestScore && best.contains(match))) {
-      best = match;
-      bestScore = score;
+    return (
+      sharedEnd(prefix, anchor.prefix) + sharedStart(suffix, anchor.suffix) +
+      Number(prefix === anchor.prefix) + Number(suffix === anchor.suffix)
+    );
+  });
+  const top = scores.reduce((a, b) => Math.max(a, b));
+  let best = matches.filter((_, i) => scores[i] === top);
+  // A nested twin comes right after the element around it.
+  best = best.filter((match, i) => !best[i + 1] || !match.contains(best[i + 1]));
+  if (best.length > 1) best = best.filter((match) => match.getClientRects().length > 0);
+  return best.length === 1 ? best[0] : null;
+}
+
+/**
+ * Resolves anchors together: each tag's elements are read once, whatever
+ * the number of anchors, and the text around them only when a quote
+ * matches several.
+ */
+export function resolveAnchors(anchors: Record<string, Anchor>) {
+  const found: Record<string, Target | null> = {};
+  // Tag, then quote, to the keys of the anchors waiting on it.
+  const wanted = new Map<string, Map<string, string[]>>();
+  for (const [key, anchor] of Object.entries(anchors)) {
+    found[key] = null;
+    if (!anchor.exact) continue;
+    const quotes = wanted.get(anchor.tag) ?? wanted.set(anchor.tag, new Map()).get(anchor.tag)!;
+    const keys = quotes.get(anchor.exact);
+    if (keys) keys.push(key);
+    else quotes.set(anchor.exact, [key]);
+  }
+  const memos = { before: new Map<Node, string>(), after: new Map<Node, string>() };
+  const contexts = new Map<Element, { prefix: string; suffix: string }>();
+  const context = (element: Element) =>
+    contexts.get(element) ?? contexts.set(element, contextOf(element, memos)).get(element)!;
+  for (const [tag, quotes] of wanted) {
+    const matches = new Map<string, Element[]>();
+    const candidates = document.getElementsByTagName(tag);
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const quote = quoteOf(candidate);
+      if (!quotes.has(quote) || isOverlay(candidate)) continue;
+      const list = matches.get(quote);
+      if (list) list.push(candidate);
+      else matches.set(quote, [candidate]);
+    }
+    for (const [quote, keys] of quotes) {
+      for (const key of keys) {
+        const anchor = anchors[key];
+        const element = pick(matches.get(quote) ?? [], anchor, context);
+        if (!element) continue;
+        if (anchor.offset === undefined) {
+          found[key] = { element, char: null };
+        } else {
+          // A shorter text than the anchor's has lost the character.
+          const char = charAt(element, anchor.offset);
+          found[key] = char && { element, char };
+        }
+      }
     }
   }
-  return best;
+  return found;
 }
