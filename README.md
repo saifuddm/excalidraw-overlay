@@ -16,7 +16,7 @@
   <a href="https://github.com/saifuddm/doodlepin/releases/latest/download/doodlepin-firefox.xpi"><b>Add to Firefox</b></a>
 </p>
 
-**Doodlepin** puts a full [Excalidraw](https://excalidraw.com) canvas on top of any website. Circle a paragraph, point an arrow at a bug, clip part of the page, then keep browsing. Your drawings stay attached to the text and images under them, and they're back when you return.
+**Doodlepin** puts a full [Excalidraw](https://excalidraw.com) canvas on top of any website. Circle a paragraph, point an arrow at a bug, clip part of the page, then keep browsing. Your drawings stay attached to the text and images under them, and they're back when you return. Share a link, and other people can draw on the same page with you, live.
 
 ![Demo: draw on a page, browse it with the drawings in place, capture a region, and reload to see everything come back](docs/media/demo.gif)
 
@@ -31,6 +31,7 @@
 | **Keep browsing** | Browse mode gives you the page back to click, select and scroll, with your drawings still on top. |
 | **Clip any region** | Drag a rectangle and the screenshot lands in your canvas, ready to mark up. |
 | **Saved per page** | Each page keeps its own drawings, saved as you go and shown again when you come back. |
+| **Draw together** | Send a share link and draw on the same page at the same time. Everyone sees each drawing on the same words, whatever their window size, and sees the others' cursors with their names. |
 | **Private by default** | Everything stays in your browser until you press Share. No account, no tracking. |
 
 ## Install
@@ -97,7 +98,15 @@ The toolbar popup (click the extension icon) has a toggle button, the same short
 
 ## Drawing together (beta)
 
-Click **Share** in the toolbar, pick a name, then **Create link** and send it. Anyone who opens the link is asked first, then sees the page's drawings and adds their own, live, each pinned to the same page element whatever their window size. The toolbar shows who's there, and while you annotate they see your cursor and name. **Stop sharing** stops syncing the page on your browser and keeps your drawings. Sharing is tested in Chrome only so far.
+![Demo: Alice circles a heading on react.dev and shares the page. Bob opens the link in a narrower window, joins, and sees her drawing around the same words. Then they draw at the same time and see each other's named cursors](docs/media/demo-together.gif)
+
+[Watch the drawing-together demo (MP4)](docs/media/demo-together.mp4)
+
+1. Click **Share** in the toolbar, type the name others will see, and click **Create link**. Doodlepin copies the link for you to send.
+2. Whoever opens the link sees which site it's for and is asked to join first. Joining opens the page with everyone's drawings on it.
+3. Draw as usual. Each drawing shows up for everyone right away, pinned to the same words or image, even when their window is a different size and the text wraps differently.
+
+The toolbar shows who's there, and while you annotate the others see your cursor with your name. **Stop sharing** in the Share popover stops syncing the page in your browser and keeps your drawings. Sharing is tested in Chrome only so far.
 
 ## Privacy and permissions
 
