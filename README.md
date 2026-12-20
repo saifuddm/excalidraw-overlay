@@ -95,9 +95,15 @@ One bar floats at the top center while the overlay is on. Drag it by its handle.
 
 The toolbar popup (click the extension icon) has a toggle button, the same shortcut list, and a link to the built-in usage guide.
 
+## Drawing together (beta)
+
+Click **Share** in the toolbar, pick a name, then **Create link** and send it. Anyone who opens the link is asked first, then sees the page's drawings and adds their own, live, each pinned to the same page element whatever their window size. The toolbar shows who's there, and while you annotate they see your cursor and name. **Stop sharing** stops syncing the page on your browser and keeps your drawings. Sharing is tested in Chrome only so far.
+
 ## Privacy and permissions
 
-Your drawings and captures stay in your browser, and the extension collects no data. The only network traffic is Excalidraw downloading its hand-drawn fonts from the public [esm.sh](https://esm.sh) CDN the first time you use the overlay.
+Your drawings and captures stay in your browser until you share a page, and the extension collects no data. Excalidraw downloads its hand-drawn fonts from the public [esm.sh](https://esm.sh) CDN the first time you use the overlay.
+
+A shared page's drawings, images, names and, while you annotate, cursors with the text under them go through Doodlepin's server at `doodlepin.1001058991.ca`, which stores the drawings and images for everyone with the link. **They aren't encrypted yet.** The share link's key and the page's address never reach the server.
 
 - **Access to all sites** (`<all_urls>`) lets the overlay run on any page you choose to annotate, and lets Capture screenshot the visible tab.
 - **activeTab** lets the popup's toggle button reach the current tab.
