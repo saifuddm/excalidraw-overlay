@@ -30,7 +30,6 @@ This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw o
 - Don't import CSS into the content script without `?inline`: crxjs would add it to the manifest and inject it into every page.
 
 ## Surprises found so far:
-- The extension was renamed from Excalidraw Annotate to Doodlepin, and every identifier uses the `doodlepin` prefix. The `excalidraw-annotate` strings left in `src/background/service-worker.ts` name v0.1.0's old storage so the install cleanup can delete it; don't rename them.
 - `exportToCanvas` ignores `appState.exportScale` unless `maxWidthOrHeight` is set. Pass `getDimensions` to render at the screen's pixel density, or drawings come out half size on 2x displays.
 - `api.resetScene()` puts back Excalidraw's white background. Set `viewBackgroundColor: "transparent"` again after it, or the editor iframe covers the page.
 - The editor iframe's `color-scheme` must match its document's (`light`), or Chrome paints the frame opaque on dark pages.
