@@ -130,23 +130,39 @@ function innermost(element: Element, exact: string, prefix: string, suffix: stri
 const isSpace = (char: string) => /\s/.test(char);
 
 /**
- * Where in an element's text the character under a point is, counted in
+ * Where in an element's text the character a point marks is, counted in
  * non-whitespace UTF-16 units from its start, or undefined when the point
- * isn't over its text. Whitespace doesn't count, so another copy that
+ * isn't on its text. Whitespace doesn't count, so another copy that
  * indents or wraps its markup differently counts the same.
+ *
+ * The point marks the nearest non-whitespace character to the caret there
+ * when it's within that character's height of it, so an underline just
+ * below a word, or a box centred on the space between two, still marks text.
  */
 function offsetAt(element: Element, x: number, y: number) {
   const caret = document.caretPositionFromPoint?.(x, y);
   const node = caret?.offsetNode;
   if (!caret || !(node instanceof Text) || !element.contains(node)) return undefined;
   const value = node.data;
-  // The caret falls between the character under the point and a neighbour.
-  const index = [caret.offset, caret.offset - 1].find((i) => {
-    if (i < 0 || i >= value.length || isSpace(value[i])) return false;
+  let before = caret.offset - 1;
+  while (before >= 0 && isSpace(value[before])) before--;
+  let after = caret.offset;
+  while (after < value.length && isSpace(value[after])) after++;
+  let index: number | undefined;
+  let nearest = Infinity;
+  for (const i of [before, after]) {
+    if (i < 0 || i >= value.length) continue;
     const rect = charRange(node, i).getBoundingClientRect();
-    return rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom;
-  });
+    const across = Math.max(rect.left - x, 0, x - rect.right);
+    const down = Math.max(rect.top - y, 0, y - rect.bottom);
+    if (across <= rect.height && down <= rect.height && across + down < nearest) {
+      index = i;
+      nearest = across + down;
+    }
+  }
   if (index === undefined) return undefined;
+  // Count a surrogate pair from its first half, as charAt finds it.
+  if (index > 0 && /[\uDC00-\uDFFF]/.test(value[index])) index--;
   const walker = textWalker(element);
   let offset = 0;
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
@@ -189,11 +205,16 @@ function charAt(element: Element, offset: number) {
 export interface Target {
   element: Element;
   char: { node: Text; index: number } | null;
+  // Picked only because its look-alikes were hidden, as when a page shows
+  // one of two Search buttons per width, so it's picked again once hidden.
+  shownOnly: boolean;
 }
 
 /** Whether a target still stands for the anchor it was resolved from. */
-export const isCurrent = ({ element, char }: Target) =>
-  element.isConnected && (!char || (element.contains(char.node) && char.index < char.node.length));
+export const isCurrent = ({ element, char, shownOnly }: Target) =>
+  element.isConnected &&
+  (!char || (element.contains(char.node) && char.index < char.node.length)) &&
+  (!shownOnly || element.getClientRects().length > 0);
 
 /**
  * The viewport point an anchored drawing is placed from: its character's
@@ -245,7 +266,7 @@ export function createAnchor(bounds: UnitBounds): Anchor | null {
     bounds.x <= box.left + window.scrollX && bounds.y <= box.top + window.scrollY &&
     bounds.x + bounds.width >= box.right + window.scrollX && bounds.y + bounds.height >= box.bottom + window.scrollY;
   const offset = encloses ? undefined : offsetAt(element, x, y);
-  const target = { element, char: offset === undefined ? null : charAt(element, offset) };
+  const target = { element, char: offset === undefined ? null : charAt(element, offset), shownOnly: false };
   const point = referencePoint(target);
   if (!point) return null;
   return {
@@ -281,7 +302,7 @@ const sharedEnd = (a: string, b: string) => {
  * keeps its page position instead of jumping to the first.
  */
 function pick(matches: Element[], anchor: Anchor, contextOf: (element: Element) => { prefix: string; suffix: string }) {
-  if (matches.length < 2) return matches[0] ?? null;
+  if (matches.length < 2) return matches[0] ? { element: matches[0], shownOnly: false } : null;
   const scores = matches.map((match) => {
     const { prefix, suffix } = contextOf(match);
     return (
@@ -293,8 +314,9 @@ function pick(matches: Element[], anchor: Anchor, contextOf: (element: Element) 
   let best = matches.filter((_, i) => scores[i] === top);
   // A nested twin comes right after the element around it.
   best = best.filter((match, i) => !best[i + 1] || !match.contains(best[i + 1]));
-  if (best.length > 1) best = best.filter((match) => match.getClientRects().length > 0);
-  return best.length === 1 ? best[0] : null;
+  if (best.length === 1) return { element: best[0], shownOnly: false };
+  best = best.filter((match) => match.getClientRects().length > 0);
+  return best.length === 1 ? { element: best[0], shownOnly: true } : null;
 }
 
 /**
@@ -332,14 +354,14 @@ export function resolveAnchors(anchors: Record<string, Anchor>) {
     for (const [quote, keys] of quotes) {
       for (const key of keys) {
         const anchor = anchors[key];
-        const element = pick(matches.get(quote) ?? [], anchor, context);
-        if (!element) continue;
+        const picked = pick(matches.get(quote) ?? [], anchor, context);
+        if (!picked) continue;
         if (anchor.offset === undefined) {
-          found[key] = { element, char: null };
+          found[key] = { ...picked, char: null };
         } else {
           // A shorter text than the anchor's has lost the character.
-          const char = charAt(element, anchor.offset);
-          found[key] = char && { element, char };
+          const char = charAt(picked.element, anchor.offset);
+          found[key] = char && { ...picked, char };
         }
       }
     }

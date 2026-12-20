@@ -49,16 +49,23 @@ export function createEditorBridge(
   const queue: ToEditor[] = [];
   let anchors: Record<string, Anchor | null> = {};
   // Resolved anchors. New ones and ones the page removed are resolved on
-  // the next use, together. Missing ones are looked for again together at
-  // most once a second, since a search reads every element with their tags.
+  // the next use, together. Missing ones are looked for again together
+  // once the page has changed or resized, at most once a second, since a
+  // search reads every element with their tags.
   const resolved = new Map<string, Target | null>();
   let lastRetry = 0;
+  let changed = true;
 
   const send = (message: ToEditor) =>
     port ? port.postMessage(message) : queue.push(message);
 
   const resolve = (key: string) => {
-    const retry = performance.now() - lastRetry > 1000;
+    if (!anchors[key]) return null;
+    const known = resolved.get(key);
+    const retry = changed && performance.now() - lastRetry > 1000;
+    if (known && isCurrent(known)) return known;
+    if (known === null && !retry) return null;
+    // A miss: resolve it with every other anchor that needs it.
     const stale: Record<string, Anchor> = {};
     for (const [name, anchor] of Object.entries(anchors)) {
       const target = resolved.get(name);
@@ -66,7 +73,10 @@ export function createEditorBridge(
     }
     if (Object.keys(stale).length > 0) {
       for (const [name, target] of Object.entries(resolveAnchors(stale))) resolved.set(name, target);
-      if (retry) lastRetry = performance.now();
+      if (retry) {
+        lastRetry = performance.now();
+        changed = false;
+      }
     }
     return resolved.get(key) ?? null;
   };
@@ -208,12 +218,22 @@ export function createEditorBridge(
         record.type !== "childList" ||
         [...record.addedNodes, ...record.removedNodes].some((node) => !ours(node)),
     );
-    if (external) schedule();
+    if (external) {
+      changed = true;
+      schedule();
+    }
   };
   const observer = new MutationObserver(onDomChange);
-  const resizeObserver = new ResizeObserver(() => schedule());
+  const resizeObserver = new ResizeObserver(() => {
+    changed = true;
+    schedule();
+  });
   document.addEventListener("scroll", schedule, { capture: true, passive: true });
-  window.addEventListener("resize", schedule);
+  window.addEventListener("resize", () => {
+    // Media queries can show an anchor's element without changing the DOM.
+    changed = true;
+    schedule();
+  });
 
   // Single-page apps change the URL without reloading the content script.
   // Fragment changes keep the same page and scene.
@@ -237,6 +257,8 @@ export function createEditorBridge(
         observer.disconnect();
         resizeObserver.disconnect();
       } else {
+        // The page went unwatched while off.
+        changed = true;
         observer.observe(document.documentElement, {
           childList: true,
           subtree: true,

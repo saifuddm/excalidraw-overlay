@@ -211,10 +211,15 @@ test("drawings find their elements by text in another copy of the page, with a c
   const text = await rectOf(page, "li:nth-of-type(2) p");
   const monday = await wordIn(page, 1, "Monday");
   await drawRect(page, monday.left - 4, monday.top - 3, monday.right + 4, monday.bottom + 3);
+  // An underline 2px below "finance", off the word's own box.
+  const finance = await wordIn(page, 1, "finance");
+  await page.keyboard.press("l");
+  await drag(page, finance.left, finance.bottom + 2, finance.right, finance.bottom + 2);
+  await sleep(800);
   await switchMode(page, "browse");
   const anchors = async () =>
     Object.values((await storedPage(context, url))?.annotations ?? {}).map((annotation) => annotation.anchor);
-  await expect.poll(async () => (await anchors()).filter(Boolean).length).toBe(2);
+  await expect.poll(async () => (await anchors()).filter(Boolean).length).toBe(3);
   expect(await anchors()).toContainEqual(
     expect.objectContaining({
       tag: "BUTTON",
@@ -223,9 +228,9 @@ test("drawings find their elements by text in another copy of the page, with a c
       suffix: "Carol: Ship it once the chart is",
     }),
   );
-  expect(await anchors()).toContainEqual(
-    expect.objectContaining({ tag: "P", exact: expect.stringMatching(/^Bob: Looks fine to me\. /), offset: expect.any(Number) }),
-  );
+  const onWords = (await anchors()).filter((anchor) => anchor?.tag === "P" && anchor.offset !== undefined);
+  expect(onWords, "the box and the underline mark characters in Bob's comment").toHaveLength(2);
+  expect(onWords[0]!.exact).toMatch(/^Bob: Looks fine to me\. /);
 
   // The other copy is narrower, starts with a pinned comment, and gives the
   // list another id, so Bob's comment is third and "Monday" wraps to its
@@ -234,7 +239,7 @@ test("drawings find their elements by text in another copy of the page, with a c
   await page.goto(`${url}#changed`);
   await page.reload();
   await overlayReady(page);
-  await expect.poll(() => annotationCount(page)).toBe(2);
+  await expect.poll(() => annotationCount(page)).toBe(3);
   const moved = await rectOf(page, "li:nth-of-type(3) button");
   const wrapped = await rectOf(page, "li:nth-of-type(3) p");
   const mondayNow = await wordIn(page, 2, "Monday");
@@ -243,6 +248,9 @@ test("drawings find their elements by text in another copy of the page, with a c
   expect(moved.top, "Bob's Reply moved down").toBeGreaterThan(button.top + 100);
   expect(await inkRow(page, moved.left, moved.right, moved.top - 6), "on Bob's Reply").toBeGreaterThan(20);
   expect(await inkRow(page, mondayNow.left, mondayNow.right, mondayNow.top - 3), "around Monday").toBeGreaterThan(15);
+  const financeNow = await wordIn(page, 2, "finance");
+  expect(financeNow.left - wrapped.left, "finance moved along its line").not.toBeCloseTo(finance.left - text.left, -1);
+  expect(await inkRow(page, financeNow.left + 4, financeNow.right - 4, financeNow.bottom + 2), "under finance").toBeGreaterThan(15);
   for (const other of [1, 2, 4]) {
     const reply = await rectOf(page, `li:nth-of-type(${other}) button`);
     expect(await inkRow(page, reply.left, reply.right, reply.top - 6), `not on comment ${other}'s Reply`).toBe(0);
@@ -257,10 +265,10 @@ test("look-alike elements resolve by exact context, a sole visible twin, or not 
   const around = (r: Box) => drawRect(page, r.left - 6, r.top - 6, r.right + 6, r.bottom + 6);
   const edge = (r: Box) => inkRow(page, r.left, r.right, r.top - 6);
   // A hidden twin of the Search button comes first.
-  const search = await rectOf(page, "#search");
+  const search = await rectOf(page, ".wide");
   await around(search);
   // Two More boxes with nothing to tell them apart.
-  const more = await rectOf(page, ".more:last-child");
+  const more = await rectOf(page, ".more + .more");
   await around(more);
   // Bob's Reply ends the page; Alice's comment ends the same way.
   const reply = await rectOf(page, ".row:last-child button");
@@ -283,9 +291,18 @@ test("look-alike elements resolve by exact context, a sole visible twin, or not 
   await overlayReady(page);
   await expect.poll(() => annotationCount(page)).toBe(4);
   const lower = (r: Box) => ({ ...r, top: r.top + 150, bottom: r.bottom + 150 });
-  expect((await rectOf(page, "#search")).top).toBeCloseTo(search.top + 150, 0);
+  expect((await rectOf(page, ".wide")).top).toBeCloseTo(search.top + 150, 0);
   expect(await edge(lower(search)), "on the visible Search").toBeGreaterThan(20);
   expect(await edge(lower(reply)), "on Bob's Reply").toBeGreaterThan(20);
   expect(await inkRow(page, long.left + 40, long.left + 180, long.top + 158), "on the text cut before an emoji").toBeGreaterThan(20);
   expect(await edge(more), "the Mores can't be told apart, so it keeps its page position").toBeGreaterThan(20);
+
+  // Resizing the window switches which Search button the page shows.
+  await page.setViewportSize({ width: 900, height: 720 });
+  const narrow = await rectOf(page, ".narrow");
+  expect(narrow.left, "the narrow Search sits elsewhere").toBeGreaterThan(search.right + 100);
+  await expect.poll(() => edge(narrow), { message: "on the narrow Search" }).toBeGreaterThan(20);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => edge(lower(search)), { message: "back on the wide Search" }).toBeGreaterThan(20);
+  expect(await edge(narrow), "not where the narrow one was").toBe(0);
 });
