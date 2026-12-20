@@ -69,6 +69,9 @@ let origins = new Map<string, Point>();
 let postedAnchors: Record<string, Anchor | null> | null = null;
 // Anchors from the page, written to the document on the next save.
 let staged = new Map<string, Anchor | null>();
+// Annotations edited since they were last anchored. Until their new anchors
+// arrive, their saved anchors place them by where they were.
+let awaiting = new Set<string>();
 // The bounds of each annotation when it was last anchored or moved to its
 // anchor. Bounds that differ mean the user edited it, so it needs a new anchor.
 let known = new Map<string, UnitBounds>();
@@ -205,6 +208,8 @@ const byIndex = (a: ExcalidrawElement, b: ExcalidrawElement) =>
 function showChanges(keys: Set<string>, ids: Set<string>) {
   if (!api) return;
   for (const key of keys) {
+    // Another tab placed it, so it isn't waiting on this one.
+    awaiting.delete(key);
     const frame = annotations.get(key);
     if (!frame) continue;
     // An anchored annotation keeps its place here, and moves when the page
@@ -248,16 +253,25 @@ function showChanges(keys: Set<string>, ids: Set<string>) {
   if (mode === "browse") void renderUnits();
 }
 
-/** Merges updates into one, with its annotation count and the images it uses. */
-function summarize(updates: Uint8Array[]) {
+/** The images elements use. */
+const imagesIn = (elements: Y.Map<StoredElement>) =>
+  [...elements.values()].flatMap((element) => (typeof element.fileId === "string" ? [element.fileId] : []));
+
+/**
+ * Folds stored updates into one, with its annotation count, keeping the
+ * images they use and those this tab's document uses. The folded state holds
+ * only what's stored: this tab's document may hold changes another tab
+ * broadcast but couldn't store, whose images aren't stored either.
+ */
+function fold(updates: Uint8Array[]) {
   const merged = new Y.Doc();
   for (const update of updates) Y.applyUpdate(merged, update);
   const elements = merged.getMap<StoredElement>("elements");
-  const fileIds = new Set<string>();
-  for (const element of elements.values()) {
-    if (typeof element.fileId === "string") fileIds.add(element.fileId);
-  }
-  return { state: Y.encodeStateAsUpdate(merged), count: heldIn(elements).size, fileIds };
+  return {
+    state: Y.encodeStateAsUpdate(merged),
+    count: heldIn(elements).size,
+    fileIds: new Set([...imagesIn(elements), ...imagesIn(storedElements)]),
+  };
 }
 
 /** Shows changes another tab made, as they arrive. */
@@ -277,7 +291,7 @@ function onTransaction(transaction: Y.Transaction) {
  * nothing, and editing one writes only its elements. Notes the images that
  * elements start using, which the save then stores.
  */
-function writeEdits() {
+function writeEdits(departing: boolean) {
   const units = getUnits();
   const earlier = pending.length;
   const newFileIds = new Set<string>();
@@ -287,16 +301,22 @@ function writeEdits() {
       const previous = known.get(key);
       // Edited since its anchor was requested, so a staged one is stale.
       const edited = !previous || moved(previous, bounds);
-      if (edited) staged.delete(key);
+      if (edited) {
+        staged.delete(key);
+        awaiting.add(key);
+      }
       const frame = annotations.get(key);
       // A unit can take the key of an annotation it doesn't hold, as when
       // ungrouping. Like a new one, it starts at its top-left corner.
       const held = frame && elements.some((element) => storedElements.get(element.id)?.annotation === key);
       const origin = held ? origins.get(key)! : { x: bounds.x, y: bounds.y };
       origins.set(key, origin);
-      if (!held || staged.has(key)) {
+      // A tab that's leaving won't hear the new anchors it waits for, and an
+      // edit may have moved a drawing off its anchor element, so it saves
+      // them where they are on the page.
+      if (!held || staged.has(key) || (departing && awaiting.has(key))) {
         const anchor = staged.get(key);
-        staged.delete(key);
+        if (staged.delete(key)) awaiting.delete(key);
         // The page measured the anchor from the bounds it was sent, which
         // the user may have reached mid-gesture; the frame keeps it from the origin.
         const fromOrigin = anchor
@@ -326,6 +346,7 @@ function writeEdits() {
       if (value.fileId) releasedImage = true;
       storedElements.delete(id);
     }
+    for (const key of awaiting) if (!units.has(key)) awaiting.delete(key);
   }, LOCAL);
   postAnchors();
   if (pending.length === earlier) return;
@@ -422,6 +443,7 @@ function anchorEditedUnits() {
     const previous = known.get(key);
     if (previous && !moved(previous, bounds)) continue;
     known.set(key, bounds);
+    awaiting.add(key);
     edited.push(bounds);
   }
   for (const key of known.keys()) {
@@ -436,11 +458,12 @@ let saveFailed = false;
 
 /**
  * Saves the scene, and warns until a save succeeds. A failed save leaves the
- * scene dirty, so the next change or tab switch tries again.
+ * scene dirty, so the next change or tab switch tries again. departing is
+ * for a tab that's hiding, closing or changing pages.
  */
-function save() {
+function save(departing = false) {
   window.clearTimeout(saveTimer);
-  saving = saving.then(saveNow).then(
+  saving = saving.then(() => saveNow(departing)).then(
     () => {
       if (!saveFailed || dirty) return;
       saveFailed = false;
@@ -459,10 +482,10 @@ function save() {
   return saving;
 }
 
-async function saveNow() {
-  if (!api || !url || !loaded || !dirty) return;
+async function saveNow(departing: boolean) {
+  if (!api || !url || !loaded || !(dirty || (departing && awaiting.size > 0))) return;
   dirty = false;
-  writeEdits();
+  writeEdits(departing);
   // A tab that only shows annotations has nothing to store.
   if (pending.length === 0) return;
   const files = api.getFiles();
@@ -480,10 +503,7 @@ async function saveNow() {
   // annotations remain when this one has none left.
   if (releasedImage || count === 0) {
     releasedImage = false;
-    // Folding in this tab's document keeps what other tabs' unsaved
-    // changes use.
-    const live = Y.encodeStateAsUpdate(doc);
-    foldPage(url, (updates) => summarize([...updates, live])).catch((error: unknown) =>
+    foldPage(url, fold).catch((error: unknown) =>
       console.error("Doodlepin: cleanup failed", error),
     );
   }
@@ -543,7 +563,7 @@ async function hello() {
 
 async function loadCurrentPage() {
   const id = ++loadId;
-  if (loaded) await save();
+  if (loaded) await save(true);
   loaded = false;
   channel?.close();
   channel = null;
@@ -565,7 +585,10 @@ async function loadCurrentPage() {
   const files = nextUrl
     ? await foldPage(nextUrl, (updates) => {
         for (const update of updates) Y.applyUpdate(nextDoc, update);
-        return summarize([Y.encodeStateAsUpdate(nextDoc)]);
+        const folded = fold(updates);
+        // Keep images of changes other tabs broadcast, which aren't stored yet.
+        for (const id of imagesIn(nextDoc.getMap("elements"))) folded.fileIds.add(id);
+        return folded;
       })
     : [];
   await apiReady;
@@ -595,6 +618,7 @@ async function loadCurrentPage() {
   });
   origins = new Map();
   staged = new Map();
+  awaiting = new Set();
   known = new Map();
   postedAnchors = null;
   showChanges(new Set(annotations.keys()), new Set(storedElements.keys()));
@@ -739,8 +763,8 @@ window.addEventListener(
 );
 
 // Usually fires before a tab closes, giving the save time to finish.
-document.addEventListener("visibilitychange", () => void save());
-window.addEventListener("pagehide", () => void save());
+document.addEventListener("visibilitychange", () => void save(document.hidden));
+window.addEventListener("pagehide", () => void save(true));
 
 createRoot(document.getElementById("root")!).render(
   <Excalidraw

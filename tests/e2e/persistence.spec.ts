@@ -190,6 +190,50 @@ test("a tab deleting its last drawing doesn't hide one it hasn't heard of", asyn
   await expect.poll(() => annotationCount(next), { message: "a new tab shows the second rectangle" }).toBe(1);
 });
 
+test("a tab doesn't store another tab's change whose save failed", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  await page.keyboard.press("Alt+C");
+  await sleep(300);
+  await drag(page, 700, 300, 900, 420);
+  await sleep(1500);
+  await switchMode(page, "browse");
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect.poll(() => annotationCount(other)).toBe(1);
+
+  // The first tab's next capture reaches the other tab, but not storage.
+  await page.bringToFront();
+  await switchMode(page, "annotate");
+  await (await editorFrame(page)).evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
+      if (args[1] === "readwrite") throw new DOMException("Quota exceeded", "QuotaExceededError");
+      return transaction.apply(this, args);
+    };
+  });
+  await page.keyboard.press("Alt+C");
+  await sleep(300);
+  await drag(page, 710, 490, 910, 610);
+  await sleep(1500);
+  await expect.poll(() => annotationCount(other)).toBe(2);
+
+  // Deleting the first capture makes the other tab fold storage.
+  await other.bringToFront();
+  await other.mouse.click(5, 700);
+  await switchMode(other, "annotate");
+  await other.keyboard.press("v");
+  await other.mouse.click(800, 360);
+  await other.keyboard.press("Delete");
+  await switchMode(other, "browse");
+  await sleep(500);
+  const stored = (await storedPage(context, url))!;
+  expect(stored.elements, "nothing stored without its image").toEqual([]);
+  expect(stored.count).toBe(0);
+});
+
 test("a failed autosave warns until a later save succeeds", async ({ page, origin }) => {
   await page.goto(`${origin}/page.html`);
   await overlayReady(page);

@@ -131,3 +131,32 @@ test("a drawing moved in a wide tab stays on its element in a narrow one", async
   }
   await expect.poll(left).toBeCloseTo(50, 0);
 });
+
+for (const delay of [0, 100]) {
+  test(`a drawing moved onto blank page stays there when the tab closes ${delay}ms later`, async ({ context, page, origin }) => {
+    const url = `${origin}/page.html?center`;
+    await page.goto(url);
+    await overlayReady(page);
+    await openOverlay(page);
+    const box = await rectOf(page, "#target");
+    await drawRect(page, box.left + 30, box.top + 25, box.left + 130, box.top + 75);
+    await switchMode(page, "browse");
+    await expect.poll(() => storedPlacement(context, url), { message: "anchored to #target" }).toEqual({ dx: 30, dy: 25 });
+
+    await page.mouse.click(5, 700);
+    await switchMode(page, "annotate");
+    await page.keyboard.press("v");
+    // Off #target onto blank page, then gone before the page can anchor it again.
+    await drag(page, box.left + 30, box.top + 50, box.left + 330, box.top + 200);
+    await sleep(delay);
+    await page.close({ runBeforeUnload: true });
+
+    const narrow = await context.newPage();
+    await narrow.setViewportSize({ width: 900, height: 720 });
+    await narrow.goto(url);
+    await expect.poll(() => annotationCount(narrow)).toBe(1);
+    // The layer pads each annotation by 8px.
+    const [unit] = await annotations(narrow);
+    expect(unit.left + 8, "at the page position it was dropped at").toBeCloseTo(box.left + 330, 0);
+  });
+}
