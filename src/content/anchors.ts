@@ -1,7 +1,7 @@
 import type { Anchor, Point, UnitBounds } from "../shared/protocol";
 
 /** Marks every element the extension adds to the page. */
-export const OVERLAY_ATTRIBUTE = "data-excalidraw-annotate";
+export const OVERLAY_ATTRIBUTE = "data-doodlepin";
 
 const isOverlay = (element: Element) =>
   element.closest(`[${OVERLAY_ATTRIBUTE}]`) !== null;

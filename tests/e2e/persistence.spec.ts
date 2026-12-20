@@ -48,7 +48,7 @@ test("capture adds an image annotation and leaves the page's markup alone", asyn
   await expect.poll(() => annotationCount(page)).toBe(1);
   expect(
     await page.evaluate(() =>
-      [...document.querySelectorAll("[data-excalidraw-annotate]")].map((e) => e.parentElement === document.documentElement),
+      [...document.querySelectorAll("[data-doodlepin]")].map((e) => e.parentElement === document.documentElement),
     ),
     "only the overlay host and the Browse layer, both under <html>",
   ).toEqual([true, true]);
@@ -85,7 +85,7 @@ test("closing a stale tab keeps newer drawings from another tab", async ({ conte
   const saved = await worker.evaluate(
     (url) =>
       new Promise<number | undefined>((resolve, reject) => {
-        const open = indexedDB.open("excalidraw-annotate-pages");
+        const open = indexedDB.open("doodlepin-pages");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const get = open.result.transaction("pages").objectStore("pages").get(url);

@@ -1,53 +1,70 @@
-# Excalidraw Annotate
+<p align="center">
+  <img src="docs/media/banner.png" alt="Doodlepin: sketch on any webpage. Your notes stay pinned to what you drew on." width="100%">
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/saifuddm/excalidraw-overlay?label=release)](https://github.com/saifuddm/excalidraw-overlay/releases/latest)
-[![CI](https://github.com/saifuddm/excalidraw-overlay/actions/workflows/ci.yml/badge.svg)](https://github.com/saifuddm/excalidraw-overlay/actions/workflows/ci.yml)
-![Chrome](https://img.shields.io/badge/Chrome-supported-4285F4?logo=googlechrome&logoColor=white)
-![Firefox](https://img.shields.io/badge/Firefox-140%2B-FF7139?logo=firefoxbrowser&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+<p align="center">
+  <a href="https://github.com/saifuddm/doodlepin/releases/latest"><img src="https://img.shields.io/github/v/release/saifuddm/doodlepin?label=release" alt="Latest release"></a>
+  <a href="https://github.com/saifuddm/doodlepin/actions/workflows/ci.yml"><img src="https://github.com/saifuddm/doodlepin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Chrome-supported-4285F4?logo=googlechrome&logoColor=white" alt="Chrome supported">
+  <img src="https://img.shields.io/badge/Firefox-140%2B-FF7139?logo=firefoxbrowser&logoColor=white" alt="Firefox 140+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+</p>
 
-Draw, highlight, and clip screenshots on top of any webpage with an [Excalidraw](https://excalidraw.com) canvas, for Chrome and Firefox.
+<p align="center">
+  <a href="https://github.com/saifuddm/doodlepin/releases/latest/download/doodlepin-chrome.zip"><b>Download for Chrome</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/saifuddm/doodlepin/releases/latest/download/doodlepin-firefox.xpi"><b>Add to Firefox</b></a>
+</p>
 
-![Annotating a docs page with Excalidraw Annotate](docs/media/hero.png)
-
-## Install
-
-| Browser | Download | Then |
-| --- | --- | --- |
-| **Chrome**, Edge, Brave | [excalidraw-annotate-chrome.zip](https://github.com/saifuddm/excalidraw-overlay/releases/latest/download/excalidraw-annotate-chrome.zip) | Load it unpacked (steps below) |
-| **Firefox** 140+ | [excalidraw-annotate-firefox.xpi](https://github.com/saifuddm/excalidraw-overlay/releases/latest/download/excalidraw-annotate-firefox.xpi) | Click **Add** when Firefox asks |
-
-Every release, with notes, is on the [Releases page](https://github.com/saifuddm/excalidraw-overlay/releases).
-
-### Chrome, Edge, Brave
-
-1. Download and unzip `excalidraw-annotate-chrome.zip` into a folder you'll keep.
-2. Open `chrome://extensions` (or `edge://extensions`).
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and pick the unzipped folder.
-5. Pin **Excalidraw Annotate** from the puzzle-piece menu, open any website, and press `Alt + Shift + A`.
-
-To update, unzip the new release over the same folder and click the reload icon on the extension's card.
-
-### Firefox
-
-Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by Mozilla, so it stays installed after a restart. If Firefox downloads the file instead of offering to install it, open `about:addons`, click the gear icon, choose **Install Add-on From File…**, and pick the `.xpi`.
-
-Firefox lets you turn off an add-on's access to websites. If the toolbar doesn't appear, click the extension icon and then **Allow on all websites**, or turn on site access in the add-on's **Permissions** tab in `about:addons`, then reload the page.
-
-## What it does
+**Doodlepin** puts a full [Excalidraw](https://excalidraw.com) canvas on top of any website. Circle a paragraph, point an arrow at a bug, clip part of the page, then keep browsing. Your drawings stay attached to the text and images under them, and they're back when you return.
 
 ![Demo: draw on a page, browse it with the drawings in place, capture a region, and reload to see everything come back](docs/media/demo.gif)
 
 [Watch the demo video (MP4)](docs/media/demo.mp4)
 
-- **Draw on any page** with the full Excalidraw toolset: shapes, arrows, hand-drawn text, highlighter.
-- **Keep browsing** with your drawings still visible: Browse mode gives you the page back and shows your drawings on top of it.
-- **Capture a region** of the page and drop it into the canvas as an image with a red border.
-- **Drawings stay with the content** you drew them over, as the page scrolls, reflows or loads more, including in scrolling panes such as chat apps and docs sidebars.
-- **Autosave per page**: each page has its own drawings, saved as you go and shown again when you come back.
+## Why Doodlepin
 
-## The toolbar
+| | |
+| --- | --- |
+| **Pinned to the content** | Drawings follow the paragraph or image you drew them over as the page scrolls, reflows or loads more, even inside scrolling panes such as chat apps and docs sidebars. |
+| **The whole Excalidraw toolset** | Shapes, arrows, hand-drawn text and a highlighter, with the same feel as excalidraw.com. |
+| **Keep browsing** | Browse mode gives you the page back to click, select and scroll, with your drawings still on top. |
+| **Clip any region** | Drag a rectangle and the screenshot lands in your canvas, ready to mark up. |
+| **Saved per page** | Each page keeps its own drawings, saved as you go and shown again when you come back. |
+| **Private by default** | Everything stays in your browser. No account, no server, no tracking. |
+
+## Install
+
+| Browser | Download | Then |
+| --- | --- | --- |
+| **Chrome**, Edge, Brave | [doodlepin-chrome.zip](https://github.com/saifuddm/doodlepin/releases/latest/download/doodlepin-chrome.zip) | Load it unpacked (steps below) |
+| **Firefox** 140+ | [doodlepin-firefox.xpi](https://github.com/saifuddm/doodlepin/releases/latest/download/doodlepin-firefox.xpi) | Click **Add** when Firefox asks |
+
+Then open any website and press `Alt + Shift + A`. Every release, with notes, is on the [Releases page](https://github.com/saifuddm/doodlepin/releases).
+
+<details>
+<summary><b>Chrome, Edge, Brave: step by step</b></summary>
+
+1. Download and unzip `doodlepin-chrome.zip` into a folder you'll keep.
+2. Open `chrome://extensions` (or `edge://extensions`).
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and pick the unzipped folder.
+5. Pin **Doodlepin** from the puzzle-piece menu, open any website, and press `Alt + Shift + A`.
+
+To update, unzip the new release over the same folder and click the reload icon on the extension's card.
+
+</details>
+
+<details>
+<summary><b>Firefox: step by step</b></summary>
+
+Open the `.xpi` link above in Firefox and click **Add**. The add-on is signed by Mozilla, so it stays installed after a restart. If Firefox downloads the file instead of offering to install it, open `about:addons`, click the gear icon, choose **Install Add-on From File…**, and pick the `.xpi`.
+
+Firefox lets you turn off an add-on's access to websites. If the toolbar doesn't appear, click the extension icon and then **Allow on all websites**, or turn on site access in the add-on's **Permissions** tab in `about:addons`, then reload the page.
+
+</details>
+
+## One toolbar, three modes
 
 <img src="docs/media/toolbar.png" alt="The toolbar in Annotate mode: modes, drawing tools, pen colors, undo and redo" width="692">
 
@@ -66,7 +83,7 @@ One bar floats at the top center while the overlay is on. Drag it by its handle.
 | --- | --- |
 | ![Browse mode: page text selected, with the drawings still on the page](docs/media/browse-mode.png) | ![Toolbar minimized to an icon](docs/media/minimized.png) |
 
-## Keyboard shortcuts
+### Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
@@ -78,8 +95,6 @@ One bar floats at the top center while the overlay is on. Drag it by its handle.
 
 The toolbar popup (click the extension icon) has a toggle button, the same shortcut list, and a link to the built-in usage guide.
 
-<img src="docs/media/popup.png" alt="Extension popup" width="280">
-
 ## Privacy and permissions
 
 Your drawings and captures stay in your browser, and the extension collects no data. The only network traffic is Excalidraw downloading its hand-drawn fonts from the public [esm.sh](https://esm.sh) CDN the first time you use the overlay.
@@ -89,6 +104,9 @@ Your drawings and captures stay in your browser, and the extension collects no d
 - **storage** keeps the toolbar position and the pen color. Your drawings and their images live in the extension's own IndexedDB, keyed by page, never in the websites' storage, and websites can't read them.
 
 ## Development
+
+<details>
+<summary><b>Build, test and project layout</b></summary>
 
 Requires Node.js 20 or newer.
 
@@ -119,9 +137,12 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), and [`@excalidra
 | `src/background/service-worker.ts` | Tab capture, the editor's connection token, and whether a page has drawings |
 | `src/popup/` | The toolbar popup |
 | `src/options/guide.html` | The usage guide |
-| `docs/media/` | Screenshots and demo video |
+| `docs/media/` | Screenshots, demo video, banner and icon |
 
-## Releasing
+</details>
+
+<details>
+<summary><b>Releasing a new version</b></summary>
 
 1. Set the version with `npm version 0.2.0 --no-git-tag-version`, which also updates `package-lock.json`.
 2. Write the release notes in `docs/releases/v0.2.0.md`. Without that file, the release lists only merged pull requests.
@@ -131,6 +152,8 @@ The [Release workflow](.github/workflows/release.yml) first runs the whole [CI w
 
 Firefox only installs add-ons signed by Mozilla. To sign automatically, create API credentials at [addons.mozilla.org/developers/addon/api/key](https://addons.mozilla.org/developers/addon/api/key/) and add them as repository secrets named `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. The add-on is signed for self-distribution and isn't listed on addons.mozilla.org. Without the secrets, the release attaches only an unsigned Firefox zip, which loads as a temporary add-on.
 
+</details>
+
 ## License
 
-[MIT](LICENSE). Excalidraw is MIT-licensed too.
+[MIT](LICENSE). Doodlepin is built on [Excalidraw](https://github.com/excalidraw/excalidraw), which is MIT-licensed too. Doodlepin is an independent project, not affiliated with or endorsed by Excalidraw.

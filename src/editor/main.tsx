@@ -207,7 +207,7 @@ function save() {
       api?.setToast(null);
     },
     (error: unknown) => {
-      console.error("Excalidraw Annotate: save failed", error);
+      console.error("Doodlepin: save failed", error);
       saveFailed = true;
       api?.setToast({
         message: "Couldn't save your drawings. Keep this tab open; they'll save again on your next change.",

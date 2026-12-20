@@ -63,7 +63,7 @@ export default function Popup() {
     } catch {
       if (!(await chrome.permissions.contains(ALL_SITES))) {
         setNeedsAccess(true);
-        setError("Excalidraw Annotate isn't allowed on websites yet.");
+        setError("Doodlepin isn't allowed on websites yet.");
         return;
       }
       setError("Can't draw on this page. Try reloading it, or open a regular website.");
@@ -85,7 +85,7 @@ export default function Popup() {
       <header>
         <img src={chrome.runtime.getURL("icons/icon48.png")} alt="" />
         <div>
-          <h1>Excalidraw Annotate</h1>
+          <h1>Doodlepin</h1>
           <p>Sketch on top of any webpage</p>
         </div>
       </header>

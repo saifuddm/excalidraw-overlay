@@ -1,7 +1,7 @@
 The role of this file is to describe common mistakes and confusion points that agent might encounter as they work in this project. If you ever encounter something in the project that surprises you, please alert the developer working with you and indicate that this is the cause in the agent MD file to help prevent further agents from having the same issue. 
 
 ## Context:
-This project is about a working excalidraw overlay on top of any website.
+This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw overlay on top of any website.
 
 ## Refrences:
 - [Utilities and helpers you can use to export, restore and more](https://docs.excalidraw.com/docs/@excalidraw/excalidraw/api/utils)
@@ -30,6 +30,7 @@ This project is about a working excalidraw overlay on top of any website.
 - Don't import CSS into the content script without `?inline`: crxjs would add it to the manifest and inject it into every page.
 
 ## Surprises found so far:
+- The extension was renamed from Excalidraw Annotate to Doodlepin, and every identifier uses the `doodlepin` prefix. The `excalidraw-annotate` strings left in `src/background/service-worker.ts` name v0.1.0's old storage so the install cleanup can delete it; don't rename them.
 - `exportToCanvas` ignores `appState.exportScale` unless `maxWidthOrHeight` is set. Pass `getDimensions` to render at the screen's pixel density, or drawings come out half size on 2x displays.
 - `api.resetScene()` puts back Excalidraw's white background. Set `viewBackgroundColor: "transparent"` again after it, or the editor iframe covers the page.
 - The editor iframe's `color-scheme` must match its document's (`light`), or Chrome paints the frame opaque on dark pages.

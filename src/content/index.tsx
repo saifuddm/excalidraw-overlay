@@ -3,7 +3,7 @@ import App from "./App.tsx";
 import { createOverlayMountPoint } from "./shadowRoot.ts";
 
 function init() {
-  if (document.getElementById("excalidraw-annotate-root")) return;
+  if (document.getElementById("doodlepin-root")) return;
   const { host, shadowRoot, mountPoint } = createOverlayMountPoint();
   createRoot(mountPoint).render(<App shadowRoot={shadowRoot} host={host} />);
 }
