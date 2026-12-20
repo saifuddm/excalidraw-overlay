@@ -150,7 +150,25 @@ test("images reach other tabs, and outlive one tab deleting them while another c
     await tab.keyboard.press("v");
     await tab.mouse.click(800, 360);
   }
-  await Promise.all([page.keyboard.press("Backspace"), other.keyboard.press("ControlOrMeta+d")]);
+  // The delete reaches the other tab only after its copy, so the two edits
+  // are concurrent. Its save also lets this tab clean up the image's file.
+  const editor = await editorFrame(page);
+  await editor.evaluate(() => {
+    const send = BroadcastChannel.prototype.postMessage;
+    const held: [BroadcastChannel, unknown][] = [];
+    BroadcastChannel.prototype.postMessage = function (this: BroadcastChannel, message: unknown) {
+      held.push([this, message]);
+    };
+    (window as unknown as { release: () => void }).release = () => {
+      BroadcastChannel.prototype.postMessage = send;
+      for (const [channel, message] of held) channel.postMessage(message);
+    };
+  });
+  await page.keyboard.press("Backspace");
+  await sleep(800);
+  await other.keyboard.press("ControlOrMeta+d");
+  await sleep(800);
+  await editor.evaluate(() => (window as unknown as { release: () => void }).release());
   await sleep(800);
   await other.close({ runBeforeUnload: true });
   await page.reload();
