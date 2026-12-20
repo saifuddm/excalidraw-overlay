@@ -11,10 +11,13 @@ const UPDATES = "updates";
 const FILES = "files";
 
 // Number of annotations, so the worker can tell whether to open the overlay
-// without loading Yjs, and when they last changed.
+// without loading Yjs, and when they last changed. A save counts only what
+// its tab knows of, so its 0 can miss another tab's; folded marks a count
+// taken from every saved update.
 interface PageRecord {
   url: string;
   count: number;
+  folded: boolean;
   updated: number;
 }
 
@@ -59,12 +62,18 @@ function done(tx: IDBTransaction) {
   });
 }
 
-/** Whether a page has annotations, without reading its images. */
-export async function countAnnotations(url: string): Promise<number> {
+/**
+ * Whether a page may have annotations, without loading them. A save's 0
+ * isn't sure, so it says yes, and the editor that opens folds to find out.
+ */
+export async function mayHaveAnnotations(url: string): Promise<boolean> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const request = db.transaction(PAGES).objectStore(PAGES).get(url);
-    request.onsuccess = () => resolve((request.result as PageRecord | undefined)?.count ?? 0);
+    request.onsuccess = () => {
+      const record = request.result as PageRecord | undefined;
+      resolve(!!record && (record.count > 0 || !record.folded));
+    };
     request.onerror = () => reject(request.error);
   });
 }
@@ -102,7 +111,7 @@ export async function foldPage(
       if (fileIds.has(file.id)) kept.push(file);
       else files.delete([url, file.id]);
     }
-    if (record && record.count !== count) pages.put({ ...record, count });
+    if (record && (record.count !== count || !record.folded)) pages.put({ ...record, count, folded: true });
   };
   await done(tx);
   return kept;
@@ -121,7 +130,7 @@ export async function savePage(
   const db = await openDb();
   const tx = db.transaction([PAGES, UPDATES, FILES], "readwrite");
   tx.objectStore(UPDATES).put({ url, id: crypto.randomUUID(), update });
-  tx.objectStore(PAGES).put({ url, count, updated: Date.now() } satisfies PageRecord);
+  tx.objectStore(PAGES).put({ url, count, folded: false, updated: Date.now() } satisfies PageRecord);
   const files = tx.objectStore(FILES);
   for (const file of newFiles) files.put({ url, id: file.id, file });
   // Commit now rather than when the event loop idles: the tab may be closing.

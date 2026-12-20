@@ -1,6 +1,7 @@
 import {
   annotated,
   annotationCount,
+  annotations,
   inkPixels,
   inkRow,
   drag,
@@ -11,6 +12,7 @@ import {
   rectOf,
   sleep,
   storedPage,
+  storedPlacement,
   switchMode,
   test,
 } from "./fixtures";
@@ -66,18 +68,16 @@ test("a drawing stays on its element at another window width, and showing it the
   await overlayReady(page);
   await openOverlay(page);
   const box = await rectOf(page, "#target");
-  const stored = async () => Object.values((await storedPage(context, url))?.annotations ?? {})[0];
   // Holding still mid-gesture lets the anchor arrive before the gesture ends.
   await page.keyboard.press("r");
   await drag(page, box.left + 30, box.top + 25, box.right - 95, box.bottom - 25, 500);
-  await expect.poll(async () => (await stored())?.anchor, { message: "a new drawing gets an anchor" }).toMatchObject({ dx: 30, dy: 25 });
+  await expect
+    .poll(() => storedPlacement(context, url), { message: "a new drawing gets an anchor" })
+    .toEqual({ dx: 30, dy: 25 });
   await page.keyboard.press("v");
   await drag(page, box.left + 30, box.top + 60, box.left + 95, box.top + 60, 500);
   await switchMode(page, "browse");
-  await expect.poll(async () => (await stored())?.anchor, { message: "anchored 95px into #target" }).toMatchObject({ dx: 95, dy: 25 });
-  for (const element of Object.values((await stored()).elements)) {
-    expect(Math.abs(element.x) + Math.abs(element.y), "stored relative to the anchor, not the page").toBeLessThan(1);
-  }
+  expect(await storedPlacement(context, url), "stored 95px into #target").toEqual({ dx: 95, dy: 25 });
   const before = (await storedPage(context, url))!;
 
   await page.setViewportSize({ width: 900, height: 720 });
@@ -98,5 +98,36 @@ test("a drawing stays on its element at another window width, and showing it the
 
   const after = (await storedPage(context, url))!;
   expect(after.updated, "nothing was saved").toBe(before.updated);
-  expect(after.annotations).toEqual(before.annotations);
+  expect(after).toEqual(before);
+});
+
+test("a drawing moved in a wide tab stays on its element in a narrow one", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html?center`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  await drawRect(page, box.left + 30, box.top + 25, box.right - 95, box.bottom - 25);
+  await switchMode(page, "browse");
+  const narrow = await context.newPage();
+  await narrow.setViewportSize({ width: 900, height: 720 });
+  await narrow.goto(url);
+  await expect.poll(() => annotationCount(narrow)).toBe(1);
+  const target = await rectOf(narrow, "#target");
+  // The layer pads each annotation by 8px.
+  const left = async () => (await annotations(narrow))[0].left - target.left + 8;
+  await expect.poll(left).toBeCloseTo(30, 0);
+
+  await page.bringToFront();
+  await page.mouse.click(5, 700);
+  await switchMode(page, "annotate");
+  await page.keyboard.press("v");
+  await drag(page, box.left + 30, box.top + 60, box.left + 50, box.top + 60);
+  // The move shows at once, and the new anchor that follows changes nothing.
+  for (let i = 0; i < 20; i++) {
+    const now = await left();
+    expect(now === 30 || Math.abs(now - 50) < 1, `30 or 50px into #target, not ${now}`).toBe(true);
+    await sleep(25);
+  }
+  await expect.poll(left).toBeCloseTo(50, 0);
 });

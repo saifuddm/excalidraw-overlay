@@ -5,6 +5,7 @@ import {
   inkRow,
   drag,
   drawRect,
+  editorFrame,
   expect,
   openOverlay,
   overlayReady,
@@ -159,6 +160,36 @@ test("images reach other tabs, and outlive one tab deleting them while another c
   expect(await inkPixels(page, 770, 350, 850, 390, "green"), "the copy kept its image").toBeGreaterThan(2000);
 });
 
+test("a tab deleting its last drawing doesn't hide one it hasn't heard of", async ({ context, page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  await drawRect(page, 400, 200, 560, 260);
+  await switchMode(page, "browse");
+  const other = await context.newPage();
+  await other.goto(`${origin}/page.html`);
+  await expect.poll(() => annotationCount(other)).toBe(1);
+
+  // The first tab draws a second rectangle the other never hears of.
+  await page.bringToFront();
+  await switchMode(page, "annotate");
+  await (await editorFrame(page)).evaluate(() => (BroadcastChannel.prototype.postMessage = () => {}));
+  await drawRect(page, 700, 420, 860, 500);
+  await switchMode(page, "browse");
+  // The other deletes the first, its last as far as it knows, and closes at once.
+  await other.bringToFront();
+  await other.mouse.click(5, 700);
+  await switchMode(other, "annotate");
+  await other.keyboard.press("v");
+  await other.mouse.click(400, 230);
+  await other.keyboard.press("Delete");
+  await other.close({ runBeforeUnload: true });
+
+  const next = await context.newPage();
+  await next.goto(`${origin}/page.html`);
+  await expect.poll(() => annotationCount(next), { message: "a new tab shows the second rectangle" }).toBe(1);
+});
+
 test("a failed autosave warns until a later save succeeds", async ({ page, origin }) => {
   await page.goto(`${origin}/page.html`);
   await overlayReady(page);
@@ -166,16 +197,24 @@ test("a failed autosave warns until a later save succeeds", async ({ page, origi
   // Writes fail, as on a full disk.
   await editor.evaluate(() => {
     const transaction = IDBDatabase.prototype.transaction;
-    const flags = window as unknown as { failWrites: boolean };
+    const flags = window as unknown as { failWrites: boolean; failed: number };
     flags.failWrites = true;
+    flags.failed = 0;
     IDBDatabase.prototype.transaction = function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
-      if (args[1] === "readwrite" && flags.failWrites) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      if (args[1] === "readwrite" && flags.failWrites) {
+        flags.failed++;
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
       return transaction.apply(this, args);
     };
   });
   await drawRect(page, 400, 200, 560, 260);
   const toast = editor.locator(".Toast");
   await expect(toast, "warns that the drawing isn't saved").toContainText("Couldn't save");
+  const failed = () => editor.evaluate(() => (window as unknown as { failed: number }).failed);
+  const tries = await failed();
+  await sleep(1000);
+  expect(await failed(), "waits for the next change to try again").toBe(tries);
 
   await editor.evaluate(() => ((window as unknown as { failWrites: boolean }).failWrites = false));
   await drawRect(page, 400, 320, 560, 380);

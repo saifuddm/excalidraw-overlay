@@ -153,15 +153,20 @@ export async function storedPage(context: BrowserContext, url: string) {
   return {
     count: record.count,
     updated: record.updated,
-    annotations: doc.getMap("annotations").toJSON() as Record<string, StoredAnnotation>,
+    annotations: doc.getMap("annotations").toJSON() as Record<string, { anchor: { dx: number; dy: number } | null }>,
+    elements: Object.values(doc.getMap("elements").toJSON()) as { annotation: string; x: number; y: number }[],
   };
 }
 
-interface StoredAnnotation {
-  anchor: { dx: number; dy: number } | null;
-  x: number;
-  y: number;
-  elements: Record<string, { x: number; y: number }>;
+/** Where a page's only annotation is stored: its anchor's offset to the top-left of its elements. */
+export async function storedPlacement(context: BrowserContext, url: string) {
+  const stored = await storedPage(context, url);
+  const anchor = Object.values(stored?.annotations ?? {})[0]?.anchor;
+  if (!stored || !anchor) return null;
+  return {
+    dx: Math.round(anchor.dx + Math.min(...stored.elements.map((element) => element.x))),
+    dy: Math.round(anchor.dy + Math.min(...stored.elements.map((element) => element.y))),
+  };
 }
 
 /** Switches mode with its shortcut and lets the editor and layer settle. */

@@ -1,4 +1,4 @@
-import { countAnnotations, pageKey } from "../shared/pageStore";
+import { mayHaveAnnotations, pageKey } from "../shared/pageStore";
 import { EDITOR_PATH } from "../shared/protocol";
 
 type CaptureRegion = {
@@ -111,8 +111,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse(false);
       return;
     }
-    countAnnotations(pageKey(tab.url!))
-      .then((count) => sendResponse(count > 0))
+    mayHaveAnnotations(pageKey(tab.url!))
+      .then(sendResponse)
       .catch(() => sendResponse(false));
     return true;
   }

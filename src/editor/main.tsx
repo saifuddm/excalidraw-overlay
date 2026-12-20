@@ -44,26 +44,29 @@ let url: string | null = null;
 let mode: Mode = "off";
 let loaded = false;
 
-// The page's annotations are its saved data: one Yjs document per page, with
-// a map of annotations by unit key. Each annotation is a Y.Map of
-// - anchor: the page element it's pinned to, or null;
-// - x, y: its page position when last edited, used without an anchor or when
-//   the anchor can't be found;
-// - elements: a Y.Map of its Excalidraw elements, positioned relative to its
-//   origin, which is the anchor's position plus (dx, dy), or else (x, y).
+// The page's annotations are its saved data: one Yjs document per page with
+// two maps.
+// - annotations: each annotation's frame, by unit key. Its origin is where
+//   its anchor element is plus the anchor's (dx, dy), or (x, y) without an
+//   anchor or when the anchor can't be found.
+// - elements: the Excalidraw elements by id, each naming its annotation and
+//   positioned relative to that annotation's origin.
 // The scene is built from the document for this window's layout, so moving
-// annotations to their anchors never changes what's saved.
+// annotations to their anchors never changes what's saved. An element names
+// its annotation in the same value as its position, so edits that merge
+// concurrently can't leave it in two annotations or in none.
 let doc = new Y.Doc();
-let annotations = doc.getMap<Y.Map<unknown>>("annotations");
+let annotations = doc.getMap<Frame>("annotations");
+let storedElements = doc.getMap<StoredElement>("elements");
 // Marks the document changes this editor makes from the user's edits.
 const LOCAL = Symbol("local");
-// Those changes not yet stored. Other tabs on the page hear them once stored.
+// Those changes not yet stored.
 let pending: Uint8Array[] = [];
 let channel: BroadcastChannel | null = null;
 // Where each annotation's origin is in the scene.
 let origins = new Map<string, Point>();
-// The annotation each element is stored in.
-let owners = new Map<string, string>();
+// The anchors the page was last told to find.
+let postedAnchors: Record<string, Anchor | null> | null = null;
 // Anchors from the page, written to the document on the next save.
 let staged = new Map<string, Anchor | null>();
 // The bounds of each annotation when it was last anchored or moved to its
@@ -73,6 +76,8 @@ let pageScroll: Point = { x: 0, y: 0 };
 let savedVersion = -1;
 // Whether the scene may have edits the document doesn't.
 let dirty = false;
+// Whether the user edited since a save was last scheduled.
+let edited = false;
 let loadId = 0;
 let renderId = 0;
 // Images that elements started using since the last successful save.
@@ -133,14 +138,34 @@ const moved = (a: UnitBounds, b: UnitBounds) =>
   Math.abs(a.width - b.width) > 0.5 ||
   Math.abs(a.height - b.height) > 0.5;
 
-/** An element as stored: relative to its annotation's origin. */
-type StoredElement = Record<string, unknown> & { x: number; y: number };
+/**
+ * Where an annotation sits. Its anchor's dx and dy are its origin's offset
+ * from the anchor element, which only differs from its top-left corner once
+ * its elements change; the origin stays put, so an edit writes only them.
+ */
+interface Frame {
+  anchor: Anchor | null;
+  // Its origin's page position when it was created or lost its anchor.
+  x: number;
+  y: number;
+}
 
-const elementsOf = (key: string) =>
-  annotations.get(key)?.get("elements") as Y.Map<StoredElement> | undefined;
-const anchorOf = (key: string) => (annotations.get(key)?.get("anchor") ?? null) as Anchor | null;
-const anchorsOf = () =>
-  Object.fromEntries([...annotations.keys()].map((key) => [key, anchorOf(key)]));
+/** An element as stored: in its annotation, relative to the annotation's origin. */
+type StoredElement = Record<string, unknown> & { annotation: string; x: number; y: number };
+
+const anchorOf = (key: string) => annotations.get(key)?.anchor ?? null;
+
+/** The annotations that have elements. Regrouping can leave others empty. */
+const heldIn = (elements: Y.Map<StoredElement>) =>
+  new Set([...elements.values()].map((element) => element.annotation));
+
+/** Tells the page which anchors to find, when they change: finding them can be slow. */
+function postAnchors() {
+  const anchors = Object.fromEntries([...heldIn(storedElements)].map((key) => [key, anchorOf(key)]));
+  if (same(anchors, postedAnchors)) return;
+  postedAnchors = anchors;
+  post({ type: "anchors", anchors });
+}
 
 /** Deep equality of values the document holds. */
 function same(a: unknown, b: unknown): boolean {
@@ -153,21 +178,18 @@ function same(a: unknown, b: unknown): boolean {
   );
 }
 
-function setField(map: Y.Map<unknown>, name: string, value: unknown) {
-  if (!same(map.get(name), value)) map.set(name, value);
-}
-
 /**
- * An element relative to its annotation's origin, without the version fields
- * each editor counts on its own.
+ * An element as stored in an annotation, without the version fields each
+ * editor counts on its own.
  */
-function toStored(element: ExcalidrawElement, origin: Point, previous?: StoredElement) {
-  const stored: StoredElement = { ...element };
+function toStored(element: ExcalidrawElement, annotation: string, origin: Point, previous?: StoredElement) {
+  const stored: StoredElement = { ...element, annotation };
   for (const name of ["version", "versionNonce", "updated", "isDeleted"]) delete stored[name];
   // Moving out to the scene and back can change the last bits of a position.
+  const kept = previous?.annotation === annotation ? previous : undefined;
   const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 0.01;
-  stored.x = near(previous?.x, element.x - origin.x) ? previous!.x : element.x - origin.x;
-  stored.y = near(previous?.y, element.y - origin.y) ? previous!.y : element.y - origin.y;
+  stored.x = near(kept?.x, element.x - origin.x) ? kept!.x : element.x - origin.x;
+  stored.y = near(kept?.y, element.y - origin.y) ? kept!.y : element.y - origin.y;
   return stored;
 }
 
@@ -176,65 +198,53 @@ const byIndex = (a: ExcalidrawElement, b: ExcalidrawElement) =>
   a.index === b.index ? (a.id < b.id ? -1 : 1) : (a.index ?? "") < (b.index ?? "") ? -1 : 1;
 
 /**
- * Shows changes to the document in the scene: whole annotations in keys,
- * which were added, removed or placed anew, and single elements in ids, by
- * the annotation they changed in. These aren't the user's edits here, so
- * they stay out of undo history.
+ * Shows changes to the document in the scene: the annotations in keys, with
+ * all their elements, and the elements in ids. These aren't the user's edits
+ * here, so they stay out of undo history.
  */
-function showChanges(keys: Set<string>, ids: Map<string, string>) {
+function showChanges(keys: Set<string>, ids: Set<string>) {
   if (!api) return;
-  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
-  // Element id to the annotation it's now in, and the ids now in none.
-  const upserts = new Map<string, string>();
-  const removals = new Set<string>();
   for (const key of keys) {
-    for (const [id, owner] of owners) if (owner === key) removals.add(id);
-    for (const id of elementsOf(key)?.keys() ?? []) upserts.set(id, key);
+    const frame = annotations.get(key);
+    if (!frame) continue;
+    // An anchored annotation keeps its place here, and moves when the page
+    // reports where its anchor is. One that's new here, or has no anchor,
+    // sits at its page position.
+    if (!frame.anchor || !origins.has(key)) origins.set(key, { x: frame.x, y: frame.y });
+    for (const [id, value] of storedElements) if (value.annotation === key) ids.add(id);
   }
-  for (const [id, key] of ids) {
-    if (elementsOf(key)?.has(id)) upserts.set(id, key);
-    else removals.add(id);
-  }
-  for (const id of upserts.keys()) removals.delete(id);
-  // An annotation placed anew sits at its page position until the page
-  // reports where its anchor is. Others keep their place in this window.
-  const placed = new Map<string, Point>();
-  for (const key of new Set(upserts.values())) {
-    const annotation = annotations.get(key)!;
-    placed.set(
-      key,
-      (!keys.has(key) && origins.get(key)) || { x: annotation.get("x") as number, y: annotation.get("y") as number },
-    );
-  }
-  const changed = [...upserts].map(([id, key]) => {
-    const value = elementsOf(key)!.get(id)!;
-    const origin = placed.get(key)!;
+  const scene = new Map(api.getSceneElementsIncludingDeleted().map((element) => [element.id, element]));
+  const changed: ExcalidrawElement[] = [];
+  for (const id of ids) {
+    const value = storedElements.get(id);
+    const element = scene.get(id);
+    if (!value) {
+      if (element && !element.isDeleted) scene.set(id, newElementWith(element, { isDeleted: true }));
+      continue;
+    }
+    const origin = origins.get(value.annotation)!;
     // A newer version than the scene's, so Excalidraw redraws it.
-    const version = (scene.get(id)?.version ?? 0) + 1;
-    return { ...value, x: value.x + origin.x, y: value.y + origin.y, version } as unknown as ExcalidrawElement;
-  });
+    const version = (element?.version ?? 0) + 1;
+    changed.push({ ...value, x: value.x + origin.x, y: value.y + origin.y, version } as unknown as ExcalidrawElement);
+  }
   // restoreElements renumbers indices that aren't in order.
   changed.sort(byIndex);
-  for (const element of restoreElements(changed, null)) scene.set(element.id, element);
-  for (const id of removals) {
-    const element = scene.get(id);
-    if (element && !element.isDeleted) scene.set(id, newElementWith(element, { isDeleted: true }));
+  const restored = new Map(restoreElements(changed, null).map((element) => [element.id, element]));
+  for (const element of changed) {
+    // Keep what's stored, such as boundElements: null, which restoring turns
+    // into []. Otherwise the next save would write it back as an edit.
+    const filled = restored.get(element.id);
+    if (filled) scene.set(element.id, { ...filled, ...element } as typeof filled);
   }
   api.updateScene({
     elements: [...scene.values()].sort(byIndex),
     captureUpdate: CaptureUpdateAction.NEVER,
   });
-  for (const [id, key] of upserts) owners.set(id, key);
-  for (const id of removals) owners.delete(id);
-  for (const key of keys) if (!annotations.has(key)) origins.delete(key);
-  const units = getUnits();
-  for (const [key, origin] of placed) {
-    origins.set(key, origin);
-    const elements = units.get(key);
-    if (elements) known.set(key, boundsOf(key, elements));
+  for (const [key, elements] of getUnits()) {
+    if (elements.some((element) => ids.has(element.id))) known.set(key, boundsOf(key, elements));
   }
   savedVersion = getSceneVersion(api.getSceneElementsIncludingDeleted());
-  post({ type: "anchors", anchors: anchorsOf() });
+  postAnchors();
   if (mode === "browse") void renderUnits();
 }
 
@@ -242,97 +252,91 @@ function showChanges(keys: Set<string>, ids: Map<string, string>) {
 function summarize(updates: Uint8Array[]) {
   const merged = new Y.Doc();
   for (const update of updates) Y.applyUpdate(merged, update);
-  const map = merged.getMap<Y.Map<unknown>>("annotations");
+  const elements = merged.getMap<StoredElement>("elements");
   const fileIds = new Set<string>();
-  for (const annotation of map.values()) {
-    for (const element of (annotation.get("elements") as Y.Map<StoredElement>).values()) {
-      if (typeof element.fileId === "string") fileIds.add(element.fileId);
-    }
+  for (const element of elements.values()) {
+    if (typeof element.fileId === "string") fileIds.add(element.fileId);
   }
-  return { state: Y.encodeStateAsUpdate(merged), count: map.size, fileIds };
+  return { state: Y.encodeStateAsUpdate(merged), count: heldIn(elements).size, fileIds };
 }
 
 /** Shows changes another tab made, as they arrive. */
-function onDocumentChange(events: Y.YEvent<Y.Map<unknown>>[], transaction: Y.Transaction) {
+function onTransaction(transaction: Y.Transaction) {
   if (transaction.origin === LOCAL) return;
-  const keys = new Set<string>();
-  const ids = new Map<string, string>();
-  for (const event of events as Y.YMapEvent<unknown>[]) {
-    if (event.target === annotations) {
-      for (const key of event.keysChanged) keys.add(key);
-      continue;
-    }
-    const key = String(event.path[0]);
-    // An anchor or page position changed.
-    if (event.path.length === 1) keys.add(key);
-    // An element that moved between annotations changed in both.
-    else for (const id of event.keysChanged) if (!ids.has(id) || elementsOf(key)?.has(id)) ids.set(id, key);
-  }
-  showChanges(keys, ids);
+  // The keys each map changed, which include deleted ones.
+  const changed = (map: object) =>
+    new Set([...(transaction.changed.get(map as never) ?? [])].filter((key) => key !== null));
+  const keys = changed(annotations);
+  const ids = changed(storedElements);
+  if (keys.size > 0 || ids.size > 0) showChanges(keys, ids);
 }
 
 /**
- * Writes the user's edits to the document. Annotations are stored relative
- * to their origins, so moving them to their anchors writes nothing. Notes
- * the images that elements start using, which the save then stores.
+ * Writes the user's edits to the document. Elements are stored relative to
+ * their annotation's origin, so moving annotations to their anchors writes
+ * nothing, and editing one writes only its elements. Notes the images that
+ * elements start using, which the save then stores.
  */
 function writeEdits() {
   const units = getUnits();
+  const earlier = pending.length;
+  const newFileIds = new Set<string>();
   doc.transact(() => {
     for (const [key, elements] of units) {
       const bounds = boundsOf(key, elements);
       const previous = known.get(key);
-      let annotation = annotations.get(key);
-      // Edited since its anchor was requested: it holds its page position
-      // until its new anchor arrives.
+      // Edited since its anchor was requested, so a staged one is stale.
       const edited = !previous || moved(previous, bounds);
-      const placed = !annotation || edited || staged.has(key);
-      if (!annotation) {
-        annotation = new Y.Map();
-        annotation.set("elements", new Y.Map());
-        annotations.set(key, annotation);
-      }
-      if (placed) {
-        // A new anchor was measured from these bounds, which the user may
-        // have reached mid-gesture, so they become the origin either way.
-        origins.set(key, { x: bounds.x, y: bounds.y });
-        setField(annotation, "anchor", edited ? null : (staged.get(key) ?? null));
-        setField(annotation, "x", bounds.x);
-        setField(annotation, "y", bounds.y);
+      if (edited) staged.delete(key);
+      const frame = annotations.get(key);
+      // A unit can take the key of an annotation it doesn't hold, as when
+      // ungrouping. Like a new one, it starts at its top-left corner.
+      const held = frame && elements.some((element) => storedElements.get(element.id)?.annotation === key);
+      const origin = held ? origins.get(key)! : { x: bounds.x, y: bounds.y };
+      origins.set(key, origin);
+      if (!held || staged.has(key)) {
+        const anchor = staged.get(key);
         staged.delete(key);
+        // The page measured the anchor from the bounds it was sent, which
+        // the user may have reached mid-gesture; the frame keeps it from the origin.
+        const fromOrigin = anchor
+          ? { ...anchor, dx: anchor.dx + origin.x - previous!.x, dy: anchor.dy + origin.y - previous!.y }
+          : null;
+        // Over blank page, it stays where it is in this window.
+        const next: Frame =
+          fromOrigin && held ? { ...frame, anchor: fromOrigin } : { anchor: fromOrigin, x: origin.x, y: origin.y };
+        if (!same(frame, next)) annotations.set(key, next);
       }
-      const origin = origins.get(key)!;
-      const stored = elementsOf(key)!;
       for (const element of elements) {
-        // Grouping, ungrouping and arrows move elements between annotations.
-        const owner = owners.get(element.id);
-        if (owner !== undefined && owner !== key) elementsOf(owner)?.delete(element.id);
-        owners.set(element.id, key);
-        const value = stored.get(element.id);
-        const next = toStored(element, origin, value);
+        const value = storedElements.get(element.id);
+        const next = toStored(element, key, origin, value);
         if (same(value, next)) continue;
-        stored.set(element.id, next);
+        storedElements.set(element.id, next);
         // Another tab may have deleted the image since, as with an undone
         // delete or a copy, so a new use stores it again.
         if (element.type === "image" && element.fileId && value?.fileId !== element.fileId) {
-          unsavedFileIds.add(element.fileId);
+          newFileIds.add(element.fileId);
         }
       }
     }
+    // Annotations stay, even when empty: a concurrent edit may still name one.
     const live = new Set([...units.values()].flat().map((element) => element.id));
-    for (const [id, key] of owners) {
+    for (const [id, value] of [...storedElements]) {
       if (live.has(id)) continue;
-      if (elementsOf(key)?.get(id)?.fileId) releasedImage = true;
-      elementsOf(key)?.delete(id);
-      owners.delete(id);
-    }
-    for (const key of [...annotations.keys()]) {
-      if (units.has(key)) continue;
-      annotations.delete(key);
-      origins.delete(key);
+      if (value.fileId) releasedImage = true;
+      storedElements.delete(id);
     }
   }, LOCAL);
-  post({ type: "anchors", anchors: anchorsOf() });
+  postAnchors();
+  if (pending.length === earlier) return;
+  for (const id of newFileIds) unsavedFileIds.add(id);
+  // Other tabs hear each change once, now, since a closing tab may not get
+  // to store it first. The images come along, so they show at once.
+  const files = api!.getFiles();
+  channel?.postMessage({
+    update: Y.mergeUpdates(pending.slice(earlier)),
+    files: [...newFileIds].flatMap((id) => (files[id] ? [files[id]] : [])),
+  });
 }
 
 function pinViewport() {
@@ -371,31 +375,33 @@ function followAnchors(positions: Record<string, Point | null>) {
   ) {
     return;
   }
+  const units = getUnits();
   const shifts = new Map<string, Point>();
-  for (const [key, elements] of getUnits()) {
+  for (const [key, position] of Object.entries(positions)) {
     const anchor = anchorOf(key);
-    const position = positions[key];
     const origin = origins.get(key);
     if (!anchor || !position || !origin) continue;
-    const bounds = boundsOf(key, elements);
     // Edited since it was anchored: it's waiting for a new anchor.
+    const unit = units.get(key);
+    const bounds = unit && boundsOf(key, unit);
     const previous = known.get(key);
-    if (!previous || moved(previous, bounds)) continue;
+    if (bounds && (!previous || moved(previous, bounds))) continue;
     const dx = position.x + anchor.dx - origin.x;
     const dy = position.y + anchor.dy - origin.y;
     if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) continue;
     shifts.set(key, { x: dx, y: dy });
-    known.set(key, { ...bounds, x: bounds.x + dx, y: bounds.y + dy });
     origins.set(key, { x: origin.x + dx, y: origin.y + dy });
+    if (bounds) known.set(key, { ...bounds, x: bounds.x + dx, y: bounds.y + dy });
   }
   if (shifts.size === 0) return;
-  const keyOf = new Map<string, string>();
-  for (const [key, elements] of getUnits()) {
-    for (const element of elements) keyOf.set(element.id, key);
+  // An element moves with its annotation, or, before it's saved, its unit.
+  const unitOf = new Map<string, string>();
+  for (const [key, elements] of units) {
+    for (const element of elements) unitOf.set(element.id, key);
   }
   api.updateScene({
     elements: api.getSceneElementsIncludingDeleted().map((element) => {
-      const shift = shifts.get(keyOf.get(element.id) ?? "");
+      const shift = shifts.get(storedElements.get(element.id)?.annotation ?? unitOf.get(element.id) ?? "");
       return shift
         ? newElementWith(element, { x: element.x + shift.x, y: element.y + shift.y })
         : element;
@@ -459,23 +465,22 @@ async function saveNow() {
   writeEdits();
   // A tab that only shows annotations has nothing to store.
   if (pending.length === 0) return;
-  const update = Y.mergeUpdates(pending);
   const files = api.getFiles();
   const newFiles = [...unsavedFileIds].flatMap((id) => (files[id] ? [files[id]] : []));
-  // Other tabs hear it now, since a closing tab won't get to tell them later.
-  // The images come along, so they show without a trip to storage.
-  channel?.postMessage({ update, files: newFiles });
+  const count = heldIn(storedElements).size;
   try {
-    await savePage(url, update, annotations.size, newFiles);
+    await savePage(url, Y.mergeUpdates(pending), count, newFiles);
   } catch (error) {
     dirty = true;
     throw error;
   }
   pending = [];
   unsavedFileIds = new Set();
-  if (releasedImage) {
+  // Fold to delete images nothing uses, and to confirm that no other tab's
+  // annotations remain when this one has none left.
+  if (releasedImage || count === 0) {
     releasedImage = false;
-    // Folding in this tab's document keeps images that other tabs' unsaved
+    // Folding in this tab's document keeps what other tabs' unsaved
     // changes use.
     const live = Y.encodeStateAsUpdate(doc);
     foldPage(url, (updates) => summarize([...updates, live])).catch((error: unknown) =>
@@ -572,6 +577,7 @@ async function loadCurrentPage() {
   url = nextUrl;
   doc = nextDoc;
   annotations = doc.getMap("annotations");
+  storedElements = doc.getMap("elements");
   channel = nextChannel;
   pending = [];
   unsavedFileIds = new Set();
@@ -588,11 +594,11 @@ async function loadCurrentPage() {
     captureUpdate: CaptureUpdateAction.NEVER,
   });
   origins = new Map();
-  owners = new Map();
   staged = new Map();
   known = new Map();
-  showChanges(new Set(annotations.keys()), new Map());
-  annotations.observeDeep(onDocumentChange);
+  postedAnchors = null;
+  showChanges(new Set(annotations.keys()), new Set(storedElements.keys()));
+  doc.on("afterTransaction", onTransaction);
   api!.history.clear();
   loaded = true;
   pinViewport();
@@ -789,6 +795,7 @@ createRoot(document.getElementById("root")!).render(
       if (version !== savedVersion) {
         savedVersion = version;
         dirty = true;
+        edited = true;
         window.clearTimeout(anchorTimer);
         anchorTimer = window.setTimeout(anchorEditedUnits, ANCHOR_DELAY_MS);
       }
@@ -800,7 +807,10 @@ createRoot(document.getElementById("root")!).render(
         appState.isRotating ||
         appState.newElement ||
         appState.editingTextElement;
-      if (dirty && !gesture) {
+      // Only an edit: after a failed save, the warning itself changes the
+      // app state, and saving on that would retry in a loop.
+      if (edited && !gesture) {
+        edited = false;
         window.clearTimeout(saveTimer);
         saveTimer = window.setTimeout(() => void save());
       }
