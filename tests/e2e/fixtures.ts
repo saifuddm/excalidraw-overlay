@@ -104,11 +104,13 @@ export async function openOverlay(page: Page, at = { x: 900, y: 650 }) {
   return editorShown(page);
 }
 
-export async function drag(page: Page, x1: number, y1: number, x2: number, y2: number) {
+/** Drags, holding still for hold ms before letting go. */
+export async function drag(page: Page, x1: number, y1: number, x2: number, y2: number, hold = 0) {
   await page.mouse.move(x1, y1);
   await page.mouse.down();
   await page.mouse.move((x1 + x2) / 2, (y1 + y2) / 2, { steps: 5 });
   await page.mouse.move(x2, y2, { steps: 5 });
+  await sleep(hold);
   await page.mouse.up();
 }
 
@@ -127,21 +129,32 @@ export async function storedPage(context: BrowserContext, url: string) {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const record = await worker.evaluate(
     (url) =>
-      new Promise<{ state: number[]; count: number; updated: number } | undefined>((resolve, reject) => {
+      new Promise<{ count: number; updated: number; updates: number[][] } | undefined>((resolve, reject) => {
         const open = indexedDB.open("doodlepin-v1");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-          const get = open.result.transaction("pages").objectStore("pages").get(url);
-          get.onsuccess = () =>
-            resolve(get.result && { ...get.result, state: Array.from(get.result.state as Uint8Array) });
+          const tx = open.result.transaction(["pages", "updates"]);
+          const page = tx.objectStore("pages").get(url);
+          const updates = tx.objectStore("updates").getAll(IDBKeyRange.bound([url], [url, []]));
+          tx.oncomplete = () =>
+            resolve(
+              page.result && {
+                ...page.result,
+                updates: updates.result.map((entry) => Array.from(entry.update as Uint8Array)),
+              },
+            );
         };
       }),
     url,
   );
   if (!record) return undefined;
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, Uint8Array.from(record.state));
-  return { ...record, annotations: doc.getMap("annotations").toJSON() as Record<string, StoredAnnotation> };
+  for (const update of record.updates) Y.applyUpdate(doc, Uint8Array.from(update));
+  return {
+    count: record.count,
+    updated: record.updated,
+    annotations: doc.getMap("annotations").toJSON() as Record<string, StoredAnnotation>,
+  };
 }
 
 interface StoredAnnotation {
@@ -157,10 +170,12 @@ export async function switchMode(page: Page, mode: "browse" | "annotate") {
   await sleep(800);
 }
 
-// Pixels of a pen color: red, the default, or blue.
+// Pixels of a pen color: red, the default, or blue. Green is no pen's, for
+// telling captured images apart.
 const INK = {
   red: (r: number, g: number, b: number) => r > 150 && g < 110 && b < 110,
   blue: (r: number, g: number, b: number) => b > 140 && r < 90 && g < 150,
+  green: (r: number, g: number, b: number) => g > 180 && r < 90 && b < 110,
 };
 
 /** Stroke-coloured pixels in a rectangle of the viewport. */

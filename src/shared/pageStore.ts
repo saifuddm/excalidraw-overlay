@@ -4,15 +4,16 @@ import type { BinaryFileData } from "@excalidraw/excalidraw/types";
 // they share this database and pages can't open it.
 const DB_NAME = "doodlepin-v1";
 const PAGES = "pages";
+// Each save appends its changes to the page's Yjs document here. Loading a
+// page folds them into one.
+const UPDATES = "updates";
 // Images live apart from the annotations, so an autosave writes only new ones.
 const FILES = "files";
 
-export interface PageRecord {
+// Number of annotations, so the worker can tell whether to open the overlay
+// without loading Yjs, and when they last changed.
+interface PageRecord {
   url: string;
-  // The page's Yjs document, encoded with Y.encodeStateAsUpdate.
-  state: Uint8Array;
-  // Number of annotations, so the worker can tell whether to open the overlay
-  // without loading Yjs.
   count: number;
   updated: number;
 }
@@ -38,6 +39,7 @@ function openDb(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => {
       const db = request.result;
       db.createObjectStore(PAGES, { keyPath: "url" });
+      db.createObjectStore(UPDATES, { keyPath: ["url", "id"] });
       db.createObjectStore(FILES, { keyPath: ["url", "id"] });
     };
     request.onsuccess = () => resolve(request.result);
@@ -47,7 +49,7 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 // Every [url, id] key sorts between [url] and [url, []].
-const filesOf = (url: string) => IDBKeyRange.bound([url], [url, []]);
+const keysOf = (url: string) => IDBKeyRange.bound([url], [url, []]);
 
 function done(tx: IDBTransaction) {
   return new Promise<void>((resolve, reject) => {
@@ -67,43 +69,62 @@ export async function countAnnotations(url: string): Promise<number> {
   });
 }
 
-export async function loadPage(
+/**
+ * Folds a page's stored updates into one and returns the images its
+ * document uses, deleting the others. fold gets the updates inside the
+ * transaction and returns the merged document, its annotation count and the
+ * images it uses. Only here, with every saved change in view, is it safe to
+ * delete an image: another tab may have started using it again.
+ */
+export async function foldPage(
   url: string,
-): Promise<{ state: Uint8Array | null; files: BinaryFileData[] }> {
+  fold: (updates: Uint8Array[]) => { state: Uint8Array; count: number; fileIds: Set<string> },
+): Promise<BinaryFileData[]> {
   const db = await openDb();
-  const tx = db.transaction([PAGES, FILES]);
-  const page = tx.objectStore(PAGES).get(url);
-  const files = tx.objectStore(FILES).getAll(filesOf(url));
-  await done(tx);
-  return {
-    state: (page.result as PageRecord | undefined)?.state ?? null,
-    files: (files.result as { file: BinaryFileData }[]).map((entry) => entry.file),
+  const tx = db.transaction([PAGES, UPDATES, FILES], "readwrite");
+  const pages = tx.objectStore(PAGES);
+  const updates = tx.objectStore(UPDATES);
+  const files = tx.objectStore(FILES);
+  const page = pages.get(url);
+  const stored = updates.getAll(keysOf(url));
+  const images = files.getAll(keysOf(url));
+  const kept: BinaryFileData[] = [];
+  // Requests finish in order, so the others are done by now.
+  images.onsuccess = () => {
+    const record = page.result as PageRecord | undefined;
+    const entries = stored.result as { update: Uint8Array }[];
+    const { state, count, fileIds } = fold(entries.map((entry) => entry.update));
+    if (entries.length > 1) {
+      updates.delete(keysOf(url));
+      updates.put({ url, id: crypto.randomUUID(), update: state });
+    }
+    for (const { file } of images.result as { file: BinaryFileData }[]) {
+      if (fileIds.has(file.id)) kept.push(file);
+      else files.delete([url, file.id]);
+    }
+    if (record && record.count !== count) pages.put({ ...record, count });
   };
+  await done(tx);
+  return kept;
 }
 
 /**
- * Saves a page's document, writes newFiles, and deletes the removed images.
- * merge gets the stored state inside the transaction and returns the record
- * to store, so another tab's save can't land between the read and the write.
+ * Appends a change to a page's document and writes its new images. It makes
+ * no request it has to wait on, so it commits even from a closing tab.
  */
 export async function savePage(
   url: string,
-  merge: (stored: Uint8Array | null) => Omit<PageRecord, "url">,
+  update: Uint8Array,
+  count: number,
   newFiles: BinaryFileData[],
-  removedFileIds: string[],
 ): Promise<void> {
   const db = await openDb();
-  const tx = db.transaction([PAGES, FILES], "readwrite");
-  const pages = tx.objectStore(PAGES);
-  const stored = pages.get(url);
-  stored.onsuccess = () => {
-    const record = stored.result as PageRecord | undefined;
-    pages.put({ url, ...merge(record?.state ?? null) });
-    // Commit now rather than when the event loop idles: the tab may be closing.
-    tx.commit();
-  };
+  const tx = db.transaction([PAGES, UPDATES, FILES], "readwrite");
+  tx.objectStore(UPDATES).put({ url, id: crypto.randomUUID(), update });
+  tx.objectStore(PAGES).put({ url, count, updated: Date.now() } satisfies PageRecord);
   const files = tx.objectStore(FILES);
   for (const file of newFiles) files.put({ url, id: file.id, file });
-  for (const id of removedFileIds) files.delete([url, id]);
+  // Commit now rather than when the event loop idles: the tab may be closing.
+  tx.commit();
   await done(tx);
 }

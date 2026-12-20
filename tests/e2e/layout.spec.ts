@@ -66,15 +66,19 @@ test("a drawing stays on its element at another window width, and showing it the
   await overlayReady(page);
   await openOverlay(page);
   const box = await rectOf(page, "#target");
-  await drawRect(page, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+  const stored = async () => Object.values((await storedPage(context, url))?.annotations ?? {})[0];
+  // Holding still mid-gesture lets the anchor arrive before the gesture ends.
+  await page.keyboard.press("r");
+  await drag(page, box.left + 30, box.top + 25, box.right - 95, box.bottom - 25, 500);
+  await expect.poll(async () => (await stored())?.anchor, { message: "a new drawing gets an anchor" }).toMatchObject({ dx: 30, dy: 25 });
+  await page.keyboard.press("v");
+  await drag(page, box.left + 30, box.top + 60, box.left + 95, box.top + 60, 500);
   await switchMode(page, "browse");
-  await expect.poll(async () => Object.values((await storedPage(context, url))?.annotations ?? {})[0]?.anchor).toBeTruthy();
-  const before = (await storedPage(context, url))!;
-  const [annotation] = Object.values(before.annotations);
-  expect(annotation.anchor, "anchored 30px into #target").toMatchObject({ dx: 30, dy: 25 });
-  for (const element of Object.values(annotation.elements)) {
-    expect(Math.abs(element.x) + Math.abs(element.y), "stored relative to the annotation, not the page").toBeLessThan(1);
+  await expect.poll(async () => (await stored())?.anchor, { message: "anchored 95px into #target" }).toMatchObject({ dx: 95, dy: 25 });
+  for (const element of Object.values((await stored()).elements)) {
+    expect(Math.abs(element.x) + Math.abs(element.y), "stored relative to the anchor, not the page").toBeLessThan(1);
   }
+  const before = (await storedPage(context, url))!;
 
   await page.setViewportSize({ width: 900, height: 720 });
   await page.reload();
@@ -83,7 +87,7 @@ test("a drawing stays on its element at another window width, and showing it the
   const narrow = await rectOf(page, "#target");
   expect(narrow.left, "#target moved with the width").toBeLessThan(box.left - 100);
   const onTarget = async () =>
-    (await inkRow(page, narrow.left + 50, narrow.left + 90, narrow.top + 25)) > 20 &&
+    (await inkRow(page, narrow.left + 120, narrow.left + 160, narrow.top + 25)) > 20 &&
     (await inkRow(page, box.right - 90, box.right - 50, box.top + 25)) === 0;
   expect(await onTarget(), "on #target in Browse").toBe(true);
   // Annotate moves the drawing in the scene, then leaving it saves.
@@ -94,5 +98,5 @@ test("a drawing stays on its element at another window width, and showing it the
 
   const after = (await storedPage(context, url))!;
   expect(after.updated, "nothing was saved").toBe(before.updated);
-  expect(after.state).toEqual(before.state);
+  expect(after.annotations).toEqual(before.annotations);
 });

@@ -1,6 +1,7 @@
 import {
   annotated,
   annotationCount,
+  inkPixels,
   inkRow,
   drag,
   drawRect,
@@ -92,7 +93,7 @@ test("another tab shows new drawings as they're saved, and can't undo or overwri
   await expect.poll(() => annotationCount(page)).toBe(2);
 });
 
-test("moving a drawing and reloading at once keeps the move", async ({ page, origin }) => {
+test("moving a drawing and closing the tab at once keeps the move", async ({ context, page, origin }) => {
   await page.goto(`${origin}/page.html`);
   await overlayReady(page);
   await openOverlay(page);
@@ -103,15 +104,59 @@ test("moving a drawing and reloading at once keeps the move", async ({ page, ori
 
   await page.keyboard.press("v");
   await drag(page, deep.left + 30, deep.top + 60, deep.left + 430, deep.top + 60);
-  await sleep(60);
+  await page.close({ runBeforeUnload: true });
+  const next = await context.newPage();
+  await next.goto(`${origin}/page.html`);
+  await overlayReady(next);
+  await expect.poll(() => annotationCount(next)).toBe(1);
+  await next.evaluate(() => window.scrollTo(0, 600));
+  await sleep(600);
+  const now = await rectOf(next, "#deep");
+  expect(await inkRow(next, now.left + 450, now.left + 490, now.top + 25), "at the new position").toBeGreaterThan(20);
+  expect(await inkRow(next, now.left + 50, now.left + 90, now.top + 25), "not the old one").toBe(0);
+});
+
+test("images reach other tabs, and outlive one tab deleting them while another copies them", async ({ context, page, origin }) => {
+  await page.goto(`${origin}/page.html`);
+  await overlayReady(page);
+  await openOverlay(page);
+  await drawRect(page, 400, 200, 560, 260);
+  await switchMode(page, "browse");
+  // Opens in Browse, since the page has a drawing.
+  const other = await context.newPage();
+  await other.goto(`${origin}/page.html`);
+  await expect.poll(() => annotationCount(other)).toBe(1);
+
+  // Only this tab's page is green, so green in the other tab is the image.
+  await page.bringToFront();
+  await page.evaluate(() => (document.body.style.background = "#22dd33"));
+  await switchMode(page, "annotate");
+  await page.keyboard.press("Alt+C");
+  await sleep(300);
+  await drag(page, 700, 300, 900, 420);
+  await sleep(1500);
+  await switchMode(page, "browse");
+  await other.bringToFront();
+  await expect
+    .poll(() => inkPixels(other, 760, 340, 840, 380, "green"), { message: "the other tab shows the image, not a placeholder" })
+    .toBeGreaterThan(2000);
+
+  // Both tabs select the image, then one deletes it as the other copies it.
+  for (const tab of [other, page]) {
+    await tab.bringToFront();
+    await tab.mouse.click(5, 700);
+    await switchMode(tab, "annotate");
+    await tab.keyboard.press("v");
+    await tab.mouse.click(800, 360);
+  }
+  await Promise.all([page.keyboard.press("Backspace"), other.keyboard.press("ControlOrMeta+d")]);
+  await sleep(800);
+  await other.close({ runBeforeUnload: true });
   await page.reload();
   await overlayReady(page);
-  await expect.poll(() => annotationCount(page)).toBe(1);
-  await page.evaluate(() => window.scrollTo(0, 600));
-  await sleep(600);
-  const now = await rectOf(page, "#deep");
-  expect(await inkRow(page, now.left + 450, now.left + 490, now.top + 25), "at the new position").toBeGreaterThan(20);
-  expect(await inkRow(page, now.left + 50, now.left + 90, now.top + 25), "not the old one").toBe(0);
+  await expect.poll(() => annotationCount(page)).toBe(2);
+  // The copy sits 10px down and right.
+  expect(await inkPixels(page, 770, 350, 850, 390, "green"), "the copy kept its image").toBeGreaterThan(2000);
 });
 
 test("a failed autosave warns until a later save succeeds", async ({ page, origin }) => {

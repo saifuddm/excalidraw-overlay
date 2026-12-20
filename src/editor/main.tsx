@@ -13,12 +13,13 @@ import type {
   NonDeletedExcalidrawElement,
 } from "@excalidraw/excalidraw/element/types";
 import type {
+  BinaryFileData,
   ExcalidrawImperativeAPI,
   NormalizedZoomValue,
 } from "@excalidraw/excalidraw/types";
 import { createRoot } from "react-dom/client";
 import * as Y from "yjs";
-import { loadPage, savePage } from "../shared/pageStore";
+import { foldPage, savePage } from "../shared/pageStore";
 import {
   CONNECT_MESSAGE,
   type Anchor,
@@ -74,8 +75,10 @@ let savedVersion = -1;
 let dirty = false;
 let loadId = 0;
 let renderId = 0;
-// Images already in storage for this page.
-let savedFileIds = new Set<string>();
+// Images that elements started using since the last successful save.
+let unsavedFileIds = new Set<string>();
+// Whether an element stopped using an image, so storage may have one to delete.
+let releasedImage = false;
 let saveTimer = 0;
 let anchorTimer = 0;
 // The pen color, kept across page loads, which reset Excalidraw's state.
@@ -232,8 +235,21 @@ function showChanges(keys: Set<string>, ids: Map<string, string>) {
   }
   savedVersion = getSceneVersion(api.getSceneElementsIncludingDeleted());
   post({ type: "anchors", anchors: anchorsOf() });
-  void addMissingFiles();
   if (mode === "browse") void renderUnits();
+}
+
+/** Merges updates into one, with its annotation count and the images it uses. */
+function summarize(updates: Uint8Array[]) {
+  const merged = new Y.Doc();
+  for (const update of updates) Y.applyUpdate(merged, update);
+  const map = merged.getMap<Y.Map<unknown>>("annotations");
+  const fileIds = new Set<string>();
+  for (const annotation of map.values()) {
+    for (const element of (annotation.get("elements") as Y.Map<StoredElement>).values()) {
+      if (typeof element.fileId === "string") fileIds.add(element.fileId);
+    }
+  }
+  return { state: Y.encodeStateAsUpdate(merged), count: map.size, fileIds };
 }
 
 /** Shows changes another tab made, as they arrive. */
@@ -255,24 +271,10 @@ function onDocumentChange(events: Y.YEvent<Y.Map<unknown>>[], transaction: Y.Tra
   showChanges(keys, ids);
 }
 
-/** Loads the images of elements another tab added. */
-async function addMissingFiles() {
-  if (!api || !url) return;
-  const files = api.getFiles();
-  const missing = api
-    .getSceneElements()
-    .some((element) => element.type === "image" && element.fileId && !files[element.fileId]);
-  if (!missing) return;
-  const pageUrl = url;
-  const saved = await loadPage(pageUrl);
-  if (url !== pageUrl) return;
-  api.addFiles(saved.files.filter((file) => !files[file.id]));
-  for (const file of saved.files) savedFileIds.add(file.id);
-}
-
 /**
  * Writes the user's edits to the document. Annotations are stored relative
- * to their origins, so moving them to their anchors writes nothing.
+ * to their origins, so moving them to their anchors writes nothing. Notes
+ * the images that elements start using, which the save then stores.
  */
 function writeEdits() {
   const units = getUnits();
@@ -281,22 +283,22 @@ function writeEdits() {
       const bounds = boundsOf(key, elements);
       const previous = known.get(key);
       let annotation = annotations.get(key);
-      // A new annotation, or one edited since it was anchored, holds its page
-      // position until its new anchor arrives.
-      const edited = !annotation || !previous || moved(previous, bounds);
+      // Edited since its anchor was requested: it holds its page position
+      // until its new anchor arrives.
+      const edited = !previous || moved(previous, bounds);
+      const placed = !annotation || edited || staged.has(key);
       if (!annotation) {
         annotation = new Y.Map();
         annotation.set("elements", new Y.Map());
         annotations.set(key, annotation);
       }
-      if (edited) {
+      if (placed) {
+        // A new anchor was measured from these bounds, which the user may
+        // have reached mid-gesture, so they become the origin either way.
         origins.set(key, { x: bounds.x, y: bounds.y });
-        staged.delete(key);
-        setField(annotation, "anchor", null);
+        setField(annotation, "anchor", edited ? null : (staged.get(key) ?? null));
         setField(annotation, "x", bounds.x);
         setField(annotation, "y", bounds.y);
-      } else if (staged.has(key)) {
-        setField(annotation, "anchor", staged.get(key));
         staged.delete(key);
       }
       const origin = origins.get(key)!;
@@ -308,12 +310,19 @@ function writeEdits() {
         owners.set(element.id, key);
         const value = stored.get(element.id);
         const next = toStored(element, origin, value);
-        if (!same(value, next)) stored.set(element.id, next);
+        if (same(value, next)) continue;
+        stored.set(element.id, next);
+        // Another tab may have deleted the image since, as with an undone
+        // delete or a copy, so a new use stores it again.
+        if (element.type === "image" && element.fileId && value?.fileId !== element.fileId) {
+          unsavedFileIds.add(element.fileId);
+        }
       }
     }
     const live = new Set([...units.values()].flat().map((element) => element.id));
     for (const [id, key] of owners) {
       if (live.has(id)) continue;
+      if (elementsOf(key)?.get(id)?.fileId) releasedImage = true;
       elementsOf(key)?.delete(id);
       owners.delete(id);
     }
@@ -448,37 +457,31 @@ async function saveNow() {
   if (!api || !url || !loaded || !dirty) return;
   dirty = false;
   writeEdits();
-  const elements = api.getSceneElements();
-  const files = api.getFiles();
-  const used = new Set<string>(
-    elements.flatMap((element) =>
-      element.type === "image" && element.fileId ? [element.fileId] : [],
-    ),
-  );
-  const newFiles = [...used]
-    .filter((id) => !savedFileIds.has(id) && files[id])
-    .map((id) => files[id]);
-  const removed = [...savedFileIds].filter((id) => !used.has(id));
   // A tab that only shows annotations has nothing to store.
-  if (pending.length === 0 && newFiles.length === 0 && removed.length === 0) return;
+  if (pending.length === 0) return;
+  const update = Y.mergeUpdates(pending);
+  const files = api.getFiles();
+  const newFiles = [...unsavedFileIds].flatMap((id) => (files[id] ? [files[id]] : []));
+  // Other tabs hear it now, since a closing tab won't get to tell them later.
+  // The images come along, so they show without a trip to storage.
+  channel?.postMessage({ update, files: newFiles });
   try {
-    await savePage(
-      url,
-      (stored) => {
-        // Merge with what's stored, so no tab can overwrite another's edits.
-        if (stored) Y.applyUpdate(doc, stored);
-        return { state: Y.encodeStateAsUpdate(doc), count: annotations.size, updated: Date.now() };
-      },
-      newFiles,
-      removed,
-    );
-    savedFileIds = used;
+    await savePage(url, update, annotations.size, newFiles);
   } catch (error) {
     dirty = true;
     throw error;
   }
-  if (pending.length > 0) channel?.postMessage(Y.mergeUpdates(pending));
   pending = [];
+  unsavedFileIds = new Set();
+  if (releasedImage) {
+    releasedImage = false;
+    // Folding in this tab's document keeps images that other tabs' unsaved
+    // changes use.
+    const live = Y.encodeStateAsUpdate(doc);
+    foldPage(url, (updates) => summarize([...updates, live])).catch((error: unknown) =>
+      console.error("Doodlepin: cleanup failed", error),
+    );
+  }
 }
 
 async function renderUnits() {
@@ -541,15 +544,25 @@ async function loadCurrentPage() {
   channel = null;
   const nextUrl = (await hello())?.url ?? null;
   const nextDoc = new Y.Doc();
+  // Images from other tabs that arrive before the scene is up.
+  const received: BinaryFileData[] = [];
   // Listen before reading storage, so no edit from another tab falls between.
   const nextChannel = nextUrl ? new BroadcastChannel(`doodlepin:${nextUrl}`) : null;
   if (nextChannel) {
-    nextChannel.onmessage = (event) => {
-      if (event.data instanceof Uint8Array) Y.applyUpdate(nextDoc, event.data);
+    nextChannel.onmessage = ({ data }: MessageEvent<{ update: Uint8Array; files: BinaryFileData[] }>) => {
+      if (!(data?.update instanceof Uint8Array) || !Array.isArray(data.files)) return;
+      // Images first, so the elements that use them show them.
+      if (doc === nextDoc) api?.addFiles(data.files);
+      else received.push(...data.files);
+      Y.applyUpdate(nextDoc, data.update);
     };
   }
-  const saved = nextUrl ? await loadPage(nextUrl) : null;
-  if (saved?.state) Y.applyUpdate(nextDoc, saved.state);
+  const files = nextUrl
+    ? await foldPage(nextUrl, (updates) => {
+        for (const update of updates) Y.applyUpdate(nextDoc, update);
+        return summarize([Y.encodeStateAsUpdate(nextDoc)]);
+      })
+    : [];
   await apiReady;
   // A later navigation started its own load.
   if (id !== loadId) {
@@ -561,13 +574,14 @@ async function loadCurrentPage() {
   annotations = doc.getMap("annotations");
   channel = nextChannel;
   pending = [];
+  unsavedFileIds = new Set();
+  releasedImage = false;
   doc.on("update", (update: Uint8Array, origin: unknown) => {
     if (origin === LOCAL) pending.push(update);
   });
   dirty = false;
   api!.resetScene();
-  if (saved) api!.addFiles(saved.files);
-  savedFileIds = new Set(saved?.files.map((file) => file.id) ?? []);
+  api!.addFiles([...files, ...received]);
   api!.updateScene({
     // resetScene restores the default white background and black pen.
     appState: { viewBackgroundColor: "transparent", currentItemStrokeColor: strokeColor },
