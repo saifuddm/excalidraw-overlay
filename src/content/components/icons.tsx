@@ -32,6 +32,14 @@ const PATHS = {
       <path d="m5 11 9 9" />
     </>
   ),
+  // An eraser over a line it has cut a gap in.
+  partialEraser: (
+    <>
+      <rect x="8" y="1" width="8" height="14" rx="2" transform="rotate(45 12 8)" />
+      <path d="M2 21h5" />
+      <path d="M17 21h5" />
+    </>
+  ),
   undo: (
     <>
       <path d="M9 14 4 9l5-5" />

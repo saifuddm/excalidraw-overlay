@@ -15,7 +15,8 @@ const TOOL_LABELS: Record<Tool, string> = {
   arrow: "Arrow (A)",
   freedraw: "Draw (P)",
   text: "Text (T)",
-  eraser: "Eraser (E)",
+  partialEraser: "Eraser",
+  eraser: "Stroke eraser (E)",
 };
 
 const MOD = /Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl+";

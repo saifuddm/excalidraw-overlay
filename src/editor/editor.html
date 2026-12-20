@@ -34,6 +34,64 @@
         top: 160px !important;
         max-height: calc(100vh - 220px);
       }
+      /* Excalidraw's panels and popovers in the toolbar's dark glass
+         (src/content/components/modeToggleStyles.ts). Its dark theme would
+         also invert images and the canvas, so the theme stays light and
+         only its UI colors change. */
+      #root .excalidraw {
+        --island-bg-color: rgb(15 17 21 / 0.92);
+        --popup-bg-color: #0f1115;
+        --popup-secondary-bg-color: #1a1d24;
+        --popup-text-color: #f8fafc;
+        --popup-text-inverted-color: #0f1115;
+        --text-primary-color: #f8fafc;
+        --color-on-surface: #f8fafc;
+        --icon-fill-color: #cbd5e1;
+        --input-bg-color: rgb(255 255 255 / 0.04);
+        --input-border-color: rgb(148 163 184 / 0.18);
+        --input-hover-bg-color: rgb(255 255 255 / 0.08);
+        --input-label-color: #94a3b8;
+        --keybinding-color: #64748b;
+        --default-border-color: rgb(148 163 184 / 0.18);
+        --dialog-border-color: rgb(148 163 184 / 0.18);
+        --color-surface-high: rgb(255 255 255 / 0.1);
+        --color-surface-mid: rgb(255 255 255 / 0.06);
+        --color-surface-low: rgb(255 255 255 / 0.04);
+        --color-surface-lowest: #0f1115;
+        --button-hover-bg: rgb(255 255 255 / 0.1);
+        --button-active-bg: rgb(56 189 248 / 0.16);
+        --color-primary: #38bdf8;
+        --color-primary-darker: #7dd3fc;
+        --color-primary-darkest: #bae6fd;
+        --color-primary-hover: #7dd3fc;
+        --color-primary-light: rgb(56 189 248 / 0.16);
+        --color-primary-light-darker: rgb(56 189 248 / 0.24);
+        --color-brand-hover: #7dd3fc;
+        --color-brand-active: #38bdf8;
+        --color-surface-primary-container: rgb(56 189 248 / 0.16);
+        --color-on-primary-container: #38bdf8;
+        --color-slider-track: rgb(56 189 248 / 0.35);
+        --color-slider-thumb: #f8fafc;
+        --focus-highlight-color: #38bdf8;
+        --select-highlight-color: #38bdf8;
+        --scrollbar-thumb: #334155;
+        --scrollbar-thumb-hover: #475569;
+        --shadow-island: 0 10px 30px -8px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.25);
+        --color-gray-80: #f8fafc;
+      }
+      #root .excalidraw .App-menu__left {
+        --button-bg: rgb(255 255 255 / 0.06);
+        --button-hover-bg: rgb(255 255 255 / 0.1);
+        border: 1px solid rgb(148 163 184 / 0.18);
+        border-radius: 12px;
+        backdrop-filter: blur(12px);
+      }
+
+      /* The partial eraser's cursor: a circle its size (ERASER_RADIUS). */
+      body.partial-eraser .excalidraw canvas.interactive {
+        cursor: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22"><circle cx="11" cy="11" r="10" fill="rgba(255,255,255,0.4)" stroke="black" stroke-width="1"/></svg>') 11 11, crosshair !important;
+      }
+
       /* Get out of the way while drawing or dragging. */
       body.gesturing .layer-ui__wrapper,
       body.gesturing .App-menu__left {

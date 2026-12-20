@@ -6,6 +6,7 @@ import {
   getSceneVersion,
   newElementWith,
   restoreElements,
+  viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import type {
@@ -34,6 +35,7 @@ import {
   type UnitBounds,
 } from "../shared/protocol";
 import { buildCaptureGroupElements, createCaptureFileData } from "./captureUtils";
+import { cutStrokes } from "./eraser";
 
 const RENDER_PAD = 8;
 const ANCHOR_DELAY_MS = 200;
@@ -95,6 +97,9 @@ let anchorTimer = 0;
 let strokeColor = STROKE_COLORS[0].value;
 // What the toolbar last heard, so it hears only changes.
 let reportedStyle = "";
+// The partial eraser's gesture: its pointer, where it last was, and the scene
+// before it began.
+let erasing: { pointerId: number; last: Point; before: readonly ExcalidrawElement[] } | null = null;
 
 const post = (message: ToPage, transfer: Transferable[] = []) =>
   port?.postMessage(message, transfer);
@@ -394,7 +399,8 @@ function followAnchors(positions: Record<string, Point | null>) {
     appState.selectedElementsAreBeingDragged ||
     appState.isResizing ||
     appState.isRotating ||
-    appState.newElement
+    appState.newElement ||
+    erasing
   ) {
     return;
   }
@@ -638,7 +644,9 @@ function handleMessage(message: ToEditor) {
       void loadCurrentPage();
       return;
     case "tool":
-      api?.setActiveTool({ type: message.tool });
+      api?.setActiveTool(
+        message.tool === "partialEraser" ? { type: "custom", customType: message.tool } : { type: message.tool },
+      );
       return;
     case "color": {
       // Before Excalidraw is up, the page load applies it.
@@ -764,6 +772,85 @@ window.addEventListener(
   true,
 );
 
+const partialEraserActive = () => {
+  const tool = api?.getAppState().activeTool;
+  return tool?.type === "custom" && tool.customType === "partialEraser";
+};
+
+const scenePoint = (event: PointerEvent): Point => {
+  const { x, y } = viewportCoordsToSceneCoords(event, api!.getAppState());
+  return { x, y };
+};
+
+/** Cuts the pen strokes the partial eraser crossed on its way to this event. */
+function eraseTo(event: PointerEvent) {
+  if (!api || !erasing) return;
+  const point = scenePoint(event);
+  const next = cutStrokes(api.getSceneElementsIncludingDeleted(), erasing.last, point);
+  erasing.last = point;
+  // The whole gesture becomes one undo step when it ends.
+  if (next) api.updateScene({ elements: next, captureUpdate: CaptureUpdateAction.EVENTUALLY });
+}
+
+/** Ends the partial eraser's gesture, as one undo step, which onChange then saves. */
+function finishErasing() {
+  if (!api || !erasing) return;
+  const { before } = erasing;
+  erasing = null;
+  document.body.classList.remove("gesturing");
+  const after = api.getSceneElementsIncludingDeleted();
+  if (after === before) return;
+  // Excalidraw records only changes it saw committed, and the cuts were
+  // not. So the scene goes back to where the gesture began, unrecorded,
+  // then to its end, recorded.
+  api.updateScene({ elements: before, captureUpdate: CaptureUpdateAction.NEVER });
+  api.updateScene({ elements: after, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+}
+
+// The partial eraser is a custom tool, which Excalidraw leaves to its host:
+// the editor takes the canvas's pointer events while it's active.
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    const appState = api?.getAppState();
+    // A pointer can go without its pointerup, as when released off the window.
+    finishErasing();
+    if (!appState || !partialEraserActive() || event.button !== 0) return;
+    if (!(event.target instanceof HTMLCanvasElement)) return;
+    // With a pen in use, a resting hand doesn't erase, as it doesn't draw.
+    if (appState.penMode && event.pointerType === "touch") return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.target.setPointerCapture(event.pointerId);
+    const point = scenePoint(event);
+    erasing = { pointerId: event.pointerId, last: point, before: api!.getSceneElementsIncludingDeleted() };
+    document.body.classList.add("gesturing");
+    eraseTo(event);
+  },
+  true,
+);
+window.addEventListener(
+  "pointermove",
+  (event) => {
+    if (erasing?.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (event.buttons === 0) return finishErasing();
+    for (const each of event.getCoalescedEvents?.() ?? [event]) eraseTo(each);
+  },
+  true,
+);
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(
+    type,
+    (event) => {
+      if (erasing?.pointerId !== (event as PointerEvent).pointerId) return;
+      event.stopPropagation();
+      finishErasing();
+    },
+    true,
+  );
+}
+
 // Usually fires before a tab closes, giving the save time to finish.
 document.addEventListener("visibilitychange", () => void save(document.hidden));
 window.addEventListener("pagehide", () => void save(true));
@@ -795,7 +882,8 @@ createRoot(document.getElementById("root")!).render(
       // While a page loads, the reset scene has Excalidraw's black pen.
       if (loaded) {
         strokeColor = appState.currentItemStrokeColor;
-        const type = appState.activeTool.type;
+        const { activeTool } = appState;
+        const type = activeTool.type === "custom" ? activeTool.customType : activeTool.type;
         const tool = (TOOLS as readonly string[]).includes(type) ? (type as Tool) : null;
         if (`${tool} ${strokeColor}` !== reportedStyle) {
           reportedStyle = `${tool} ${strokeColor}`;
@@ -814,8 +902,9 @@ createRoot(document.getElementById("root")!).render(
       }
       document.body.classList.toggle(
         "gesturing",
-        Boolean(appState.newElement || appState.selectedElementsAreBeingDragged || appState.isResizing),
+        Boolean(erasing || appState.newElement || appState.selectedElementsAreBeingDragged || appState.isResizing),
       );
+      document.body.classList.toggle("partial-eraser", partialEraserActive());
       if (!loaded) return;
       const version = getSceneVersion(elements);
       if (version !== savedVersion) {
@@ -832,7 +921,8 @@ createRoot(document.getElementById("root")!).render(
         appState.isResizing ||
         appState.isRotating ||
         appState.newElement ||
-        appState.editingTextElement;
+        appState.editingTextElement ||
+        erasing;
       // Only an edit: after a failed save, the warning itself changes the
       // app state, and saving on that would retry in a loop.
       if (edited && !gesture) {
