@@ -14,13 +14,15 @@ interface Attachment {
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(
-      "CREATE TABLE IF NOT EXISTS updates (seq INTEGER PRIMARY KEY, data BLOB NOT NULL)",
-    );
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, "pong"));
   }
 
+  /**
+   * The only place that writes a room's schema, so looking up a room nobody
+   * created stores nothing.
+   */
   create(): void {
+    this.ctx.storage.sql.exec("CREATE TABLE updates (seq INTEGER PRIMARY KEY, data BLOB NOT NULL)");
     this.ctx.storage.kv.put("created", Date.now());
   }
 
@@ -74,10 +76,15 @@ export class Room extends DurableObject<Env> {
       const upTo = new DataView(message).getUint32(1);
       const update = message.slice(5);
       if (update.byteLength > LIMITS.updateBytes) return ws.close(CloseCode.TooBig, "Update too big");
-      const { last } = this.ctx.storage.sql
-        .exec<{ last: number | null }>("SELECT max(seq) AS last FROM updates")
+      const { first, last } = this.ctx.storage.sql
+        .exec<{ first: number | null; last: number | null }>(
+          "SELECT min(seq) AS first, max(seq) AS last FROM updates",
+        )
         .one();
       if (upTo < 1 || last === null || upTo > last) return ws.close(CloseCode.Unsupported, "No such update");
+      // Another editor already folded everything this merge holds into a
+      // later seq, as happens when two compact at once.
+      if (upTo < first!) return;
       // The merged update keeps the last seq it replaces, so it still sorts
       // before the updates it doesn't hold.
       this.ctx.storage.transactionSync(() => {

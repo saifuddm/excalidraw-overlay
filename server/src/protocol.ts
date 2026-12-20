@@ -6,13 +6,19 @@
 
 /** Frames an editor sends. */
 export const ClientMessage = {
-  /** [0][update]: store this update and relay it to the room. */
+  /**
+   * [0][update]: store this update and relay it to the room. Every edit
+   * reaches the room this way, never only inside a Compact.
+   */
   Update: 0,
   /** [1][presence]: relay this to the room without storing it. */
   Presence: 1,
   /**
    * [2][seq][update]: replace every stored update up to and including seq
-   * with this one, which must hold all of them (merged). Later updates stay.
+   * with this one, which must hold all of them (merged) and nothing that
+   * wasn't already sent as an Update: another editor's merge can replace it.
+   * Later updates stay. The room ignores a seq below its oldest stored one,
+   * which another editor's merge already covers.
    */
   Compact: 2,
 } as const;

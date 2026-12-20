@@ -53,7 +53,9 @@ The room sends:
 
 On connecting, an editor gets every stored update in order, then Synced, then live traffic. It never gets its own updates or presence back. The server can't compute what an editor is missing, so after Synced the editor sends whatever it has that the stored updates don't, as one Update. A `peer` is a random number the room gives each connection; it isn't stored and changes on reconnect.
 
-Compact lets an editor keep a room small: after merging the updates it has seen up to `seq`, it sends the merge, and the room swaps it in atomically under that `seq`. The merge may hold more than those updates, since applying a Yjs update twice changes nothing. Any editor can compact for now; phase 5 adds view-only links.
+Every edit reaches the room as an Update. Compact only shrinks what's stored: after merging the updates it has seen up to `seq`, an editor sends the merge, and the room swaps it in atomically under that `seq`. The merge may also hold updates after `seq`, since applying a Yjs update twice changes nothing, but only ones already sent as Updates. Another editor's merge through the same `seq` can replace it, and anything only that Compact held would be lost.
+
+Two editors can compact at once. The room ignores a Compact whose `seq` is below its oldest stored update, since a merge through a later `seq` already holds it, and the editor stays connected. Any editor can compact for now; phase 5 adds view-only links.
 
 The text frame `ping` gets `pong` back without waking the room, for editors that want to check their connection.
 
@@ -72,6 +74,8 @@ Nothing here is deployed yet. Deploying changes the shared Cloudflare account, s
 
 1. **Create the R2 bucket:** `npx wrangler r2 bucket create doodlepin-images`.
 2. **Deploy:** `npx wrangler deploy` from `server/`. It uploads the Worker, creates the `Room` Durable Object class (migration `v1`), and creates rate limiting namespace `7001`, which must not be used by another Worker in the account. It also attaches the custom domain `doodlepin.1001058991.ca`, which creates that hostname's DNS record and certificate; the `1001058991.ca` zone has to be on the same account.
+
+Request URLs hold room IDs, which let anyone join, so Workers Logs keeps no invocation logs or traces, only what the code logs. `wrangler tail` still shows requests live.
 
 The Worker needs no secrets or variables. Its bindings, all in [`wrangler.jsonc`](wrangler.jsonc):
 

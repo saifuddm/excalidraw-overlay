@@ -1,4 +1,5 @@
-import { exports } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { ClientMessage, CloseCode, LIMITS, ServerMessage } from "../src/protocol";
 
@@ -172,8 +173,16 @@ describe("room", () => {
       { type: ServerMessage.Update, number: 4, payload: [4] },
     ]);
 
+    // A slower editor's merge of updates another already folded changes
+    // nothing, and it stays connected.
+    witness.send(ClientMessage.Compact, [1], 1);
+    witness.send(ClientMessage.Update, [5]);
+    while ((await alice.next()).payload[0] !== 5);
+    const later = await connect(room);
+    expect((await later.backlog()).map((frame) => frame.number)).toEqual([2, 3, 4, 5]);
+
     // An update the room doesn't have yet can't be compacted.
-    alice.send(ClientMessage.Compact, [9], 5);
+    alice.send(ClientMessage.Compact, [9], 6);
     expect((await alice.closed).code).toBe(CloseCode.Unsupported);
   });
 
@@ -227,9 +236,15 @@ describe("share page", () => {
     expect(await response.text()).toContain("Install Doodlepin");
   });
 
-  it("is not found for rooms nobody created", async () => {
-    const response = await exports.default.fetch(`${BASE}/r/${"A".repeat(22)}`);
+  it("is not found for rooms nobody created, and stores nothing for them", async () => {
+    const room = "B".repeat(22);
+    const response = await exports.default.fetch(`${BASE}/r/${room}`);
     expect(response.status).toBe(404);
     expect(await response.text()).toContain("doesn't lead anywhere");
+
+    await runInDurableObject(env.ROOMS.getByName(room), (_, state) => {
+      const tables = state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'updates'").toArray();
+      expect(tables).toEqual([]);
+    });
   });
 });
