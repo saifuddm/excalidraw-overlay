@@ -13,7 +13,7 @@ import {
   type Tool,
 } from "../shared/protocol";
 import { pageKey } from "../shared/pageStore";
-import { createAnchor, documentPosition, resolveAnchor } from "./anchors";
+import { createAnchor, findsSame, isCurrent, referencePoint, resolveAnchors, type Target } from "./anchors";
 import { createBrowseLayer, LAYER_TAG } from "./browseLayer";
 
 function canScroll(element: HTMLElement, deltaX: number, deltaY: number) {
@@ -48,28 +48,37 @@ export function createEditorBridge(
   let ready = false;
   const queue: ToEditor[] = [];
   let anchors: Record<string, Anchor | null> = {};
-  // Resolved anchor elements. Missing ones are looked for again at most once
-  // a second, since a search can scan thousands of elements.
-  const resolved = new Map<string, Element | null>();
-  const lastSearch = new Map<string, number>();
+  // Resolved anchors. New ones and ones the page removed are resolved on
+  // the next use, together. Missing ones are looked for again together
+  // once the page has changed or resized, at most once a second, since a
+  // search reads every element with their tags.
+  const resolved = new Map<string, Target | null>();
+  let lastRetry = 0;
+  let changed = true;
 
   const send = (message: ToEditor) =>
     port ? port.postMessage(message) : queue.push(message);
 
   const resolve = (key: string) => {
-    const anchor = anchors[key];
-    if (!anchor) return null;
-    let element = resolved.get(key);
-    const stale =
-      element === undefined ||
-      (element !== null && !element.isConnected) ||
-      (element === null && performance.now() - (lastSearch.get(key) ?? 0) > 1000);
-    if (stale) {
-      element = resolveAnchor(anchor);
-      resolved.set(key, element);
-      lastSearch.set(key, performance.now());
+    if (!anchors[key]) return null;
+    const known = resolved.get(key);
+    const retry = changed && performance.now() - lastRetry > 1000;
+    if (known && isCurrent(known)) return known;
+    if (known === null && !retry) return null;
+    // A miss: resolve it with every other anchor that needs it.
+    const stale: Record<string, Anchor> = {};
+    for (const [name, anchor] of Object.entries(anchors)) {
+      const target = resolved.get(name);
+      if (anchor && (target === undefined || (target ? !isCurrent(target) : retry))) stale[name] = anchor;
     }
-    return element ?? null;
+    if (Object.keys(stale).length > 0) {
+      for (const [name, target] of Object.entries(resolveAnchors(stale))) resolved.set(name, target);
+      if (retry) {
+        lastRetry = performance.now();
+        changed = false;
+      }
+    }
+    return resolved.get(key) ?? null;
   };
 
   const browseLayer = createBrowseLayer((unit: RenderedUnit) => resolve(unit.key));
@@ -127,8 +136,9 @@ export function createEditorBridge(
   function sendView() {
     const positions: Record<string, Point | null> = {};
     for (const key of Object.keys(anchors)) {
-      const element = resolve(key);
-      positions[key] = element ? documentPosition(element) : null;
+      const target = resolve(key);
+      const point = target && referencePoint(target);
+      positions[key] = point && { x: point.x + window.scrollX, y: point.y + window.scrollY };
     }
     send({ type: "view", scrollX: window.scrollX, scrollY: window.scrollY, anchors: positions });
   }
@@ -159,16 +169,23 @@ export function createEditorBridge(
         showEditor();
         return;
       case "anchors":
+        // Keep what still stands for the same anchor: resolving reads the page.
+        for (const key of resolved.keys()) {
+          if (!findsSame(anchors[key] ?? null, message.anchors[key] ?? null)) resolved.delete(key);
+        }
         anchors = message.anchors;
-        resolved.clear();
         if (mode === "annotate") sendView();
         return;
-      case "anchorRequest":
-        send({
-          type: "anchored",
-          anchors: Object.fromEntries(message.units.map((unit) => [unit.key, createAnchor(unit)])),
-        });
+      case "anchorRequest": {
+        // Anchoring finds the text under each drawing by hit testing, which
+        // the editor frame would otherwise catch.
+        const events = iframe.style.pointerEvents;
+        iframe.style.pointerEvents = "none";
+        const created = Object.fromEntries(message.units.map((unit) => [unit.key, createAnchor(unit)]));
+        iframe.style.pointerEvents = events;
+        send({ type: "anchored", anchors: created });
         return;
+      }
       case "render":
         if (mode === "browse") browseLayer.show(message.units);
         return;
@@ -201,12 +218,22 @@ export function createEditorBridge(
         record.type !== "childList" ||
         [...record.addedNodes, ...record.removedNodes].some((node) => !ours(node)),
     );
-    if (external) schedule();
+    if (external) {
+      changed = true;
+      schedule();
+    }
   };
   const observer = new MutationObserver(onDomChange);
-  const resizeObserver = new ResizeObserver(() => schedule());
+  const resizeObserver = new ResizeObserver(() => {
+    changed = true;
+    schedule();
+  });
   document.addEventListener("scroll", schedule, { capture: true, passive: true });
-  window.addEventListener("resize", schedule);
+  window.addEventListener("resize", () => {
+    // Media queries can show an anchor's element without changing the DOM.
+    changed = true;
+    schedule();
+  });
 
   // Single-page apps change the URL without reloading the content script.
   // Fragment changes keep the same page and scene.
@@ -230,6 +257,8 @@ export function createEditorBridge(
         observer.disconnect();
         resizeObserver.disconnect();
       } else {
+        // The page went unwatched while off.
+        changed = true;
         observer.observe(document.documentElement, {
           childList: true,
           subtree: true,

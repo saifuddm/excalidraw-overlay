@@ -15,7 +15,9 @@ import {
   storedPlacement,
   switchMode,
   test,
+  type Box,
 } from "./fixtures";
+import type { Page } from "@playwright/test";
 
 test("a drawing in a flex-end row stays put, and arrows join shapes into one annotation", async ({ page, origin }) => {
   await page.goto(`${origin}/page.html`);
@@ -69,15 +71,17 @@ test("a drawing stays on its element at another window width, and showing it the
   await openOverlay(page);
   const box = await rectOf(page, "#target");
   // Holding still mid-gesture lets the anchor arrive before the gesture ends.
+  // The drawing sits below the label, so it's placed from the box's corner
+  // rather than a character.
   await page.keyboard.press("r");
-  await drag(page, box.left + 30, box.top + 25, box.right - 95, box.bottom - 25, 500);
+  await drag(page, box.left + 30, box.top + 78, box.right - 95, box.bottom - 8, 500);
   await expect
     .poll(() => storedPlacement(context, url), { message: "a new drawing gets an anchor" })
-    .toEqual({ dx: 30, dy: 25 });
+    .toEqual({ dx: 30, dy: 78 });
   await page.keyboard.press("v");
-  await drag(page, box.left + 30, box.top + 60, box.left + 95, box.top + 60, 500);
+  await drag(page, box.left + 30, box.top + 95, box.left + 95, box.top + 95, 500);
   await switchMode(page, "browse");
-  expect(await storedPlacement(context, url), "stored 95px into #target").toEqual({ dx: 95, dy: 25 });
+  expect(await storedPlacement(context, url), "stored 95px into #target").toEqual({ dx: 95, dy: 78 });
   const before = (await storedPage(context, url))!;
 
   await page.setViewportSize({ width: 900, height: 720 });
@@ -87,8 +91,8 @@ test("a drawing stays on its element at another window width, and showing it the
   const narrow = await rectOf(page, "#target");
   expect(narrow.left, "#target moved with the width").toBeLessThan(box.left - 100);
   const onTarget = async () =>
-    (await inkRow(page, narrow.left + 120, narrow.left + 160, narrow.top + 25)) > 20 &&
-    (await inkRow(page, box.right - 90, box.right - 50, box.top + 25)) === 0;
+    (await inkRow(page, narrow.left + 120, narrow.left + 160, narrow.top + 78)) > 20 &&
+    (await inkRow(page, box.right - 90, box.right - 50, box.top + 78)) === 0;
   expect(await onTarget(), "on #target in Browse").toBe(true);
   // Annotate moves the drawing in the scene, then leaving it saves.
   await page.mouse.click(5, 700);
@@ -178,4 +182,127 @@ test("a drawing nudged on its element keeps its anchor when the tab closes 100ms
   await sleep(100);
   await page.close({ runBeforeUnload: true });
   expect(await storedPlacement(context, url), "still on #target, 20px lower").toEqual({ dx: 30, dy: 45 });
+});
+
+/** Where a word in the nth comment's text is. */
+const wordIn = (page: Page, comment: number, word: string) =>
+  page.evaluate(
+    ([comment, word]) => {
+      const p = document.querySelectorAll(".comment p")[comment as number];
+      const node = [...p.childNodes].find((child) => child.textContent!.includes(word as string))!;
+      const range = document.createRange();
+      const start = node.textContent!.indexOf(word as string);
+      range.setStart(node, start);
+      range.setEnd(node, start + (word as string).length);
+      const r = range.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    },
+    [comment, word],
+  );
+
+test("drawings find their elements by text in another copy of the page, with a comment before them, other ids and rewrapped text", async ({ context, page, origin }) => {
+  const url = `${origin}/thread.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  // Bob's comment is the second of three, each with an identical Reply button.
+  const button = await rectOf(page, "li:nth-of-type(2) button");
+  await drawRect(page, button.left - 6, button.top - 6, button.right + 6, button.bottom + 6);
+  const text = await rectOf(page, "li:nth-of-type(2) p");
+  const monday = await wordIn(page, 1, "Monday");
+  await drawRect(page, monday.left - 4, monday.top - 3, monday.right + 4, monday.bottom + 3);
+  // An underline 2px below "finance", off the word's own box.
+  const finance = await wordIn(page, 1, "finance");
+  await page.keyboard.press("l");
+  await drag(page, finance.left, finance.bottom + 2, finance.right, finance.bottom + 2);
+  await sleep(800);
+  await switchMode(page, "browse");
+  const anchors = async () =>
+    Object.values((await storedPage(context, url))?.annotations ?? {}).map((annotation) => annotation.anchor);
+  await expect.poll(async () => (await anchors()).filter(Boolean).length).toBe(3);
+  expect(await anchors()).toContainEqual(
+    expect.objectContaining({
+      tag: "BUTTON",
+      exact: "Reply",
+      prefix: "nce sent over on Monday morning.",
+      suffix: "Carol: Ship it once the chart is",
+    }),
+  );
+  const onWords = (await anchors()).filter((anchor) => anchor?.tag === "P" && anchor.offset !== undefined);
+  expect(onWords, "the box and the underline mark characters in Bob's comment").toHaveLength(2);
+  expect(onWords[0]!.exact).toMatch(/^Bob: Looks fine to me\. /);
+
+  // The other copy is narrower, starts with a pinned comment, and gives the
+  // list another id, so Bob's comment is third and "Monday" wraps to its
+  // second line.
+  await page.setViewportSize({ width: 900, height: 720 });
+  await page.goto(`${url}#changed`);
+  await page.reload();
+  await overlayReady(page);
+  await expect.poll(() => annotationCount(page)).toBe(3);
+  const moved = await rectOf(page, "li:nth-of-type(3) button");
+  const wrapped = await rectOf(page, "li:nth-of-type(3) p");
+  const mondayNow = await wordIn(page, 2, "Monday");
+  expect(wrapped.bottom - wrapped.top, "Bob's comment wraps").toBeGreaterThan(text.bottom - text.top);
+  expect(mondayNow.top, "Monday is on a later line").toBeGreaterThan(wrapped.top + 10);
+  expect(moved.top, "Bob's Reply moved down").toBeGreaterThan(button.top + 100);
+  expect(await inkRow(page, moved.left, moved.right, moved.top - 6), "on Bob's Reply").toBeGreaterThan(20);
+  expect(await inkRow(page, mondayNow.left, mondayNow.right, mondayNow.top - 3), "around Monday").toBeGreaterThan(15);
+  const financeNow = await wordIn(page, 2, "finance");
+  expect(financeNow.left - wrapped.left, "finance moved along its line").not.toBeCloseTo(finance.left - text.left, -1);
+  expect(await inkRow(page, financeNow.left + 4, financeNow.right - 4, financeNow.bottom + 2), "under finance").toBeGreaterThan(15);
+  for (const other of [1, 2, 4]) {
+    const reply = await rectOf(page, `li:nth-of-type(${other}) button`);
+    expect(await inkRow(page, reply.left, reply.right, reply.top - 6), `not on comment ${other}'s Reply`).toBe(0);
+  }
+});
+
+test("look-alike elements resolve by exact context, a sole visible twin, or not at all, and a quote can end at an emoji", async ({ context, page, origin }) => {
+  const url = `${origin}/ties.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  const around = (r: Box) => drawRect(page, r.left - 6, r.top - 6, r.right + 6, r.bottom + 6);
+  const edge = (r: Box) => inkRow(page, r.left, r.right, r.top - 6);
+  // A hidden twin of the Search button comes first.
+  const search = await rectOf(page, ".wide");
+  await around(search);
+  // Two More boxes with nothing to tell them apart.
+  const more = await rectOf(page, ".more + .more");
+  await around(more);
+  // Bob's Reply ends the page; Alice's comment ends the same way.
+  const reply = await rectOf(page, ".row:last-child button");
+  await around(reply);
+  const long = await rectOf(page, "#long");
+  await drawRect(page, long.left + 20, long.top + 8, long.left + 200, long.bottom - 8);
+  await switchMode(page, "browse");
+  await expect.poll(() => annotationCount(page)).toBe(4);
+  expect(await edge(search), "on the visible Search").toBeGreaterThan(20);
+  expect(await edge(more), "on the second More").toBeGreaterThan(20);
+  expect(await edge(reply), "on Bob's Reply").toBeGreaterThan(20);
+  expect(await edge(await rectOf(page, ".row:nth-child(3) button")), "not on Alice's").toBe(0);
+  await expect
+    .poll(async () => Object.values((await storedPage(context, url))?.annotations ?? {}).filter((a) => a.anchor).length)
+    .toBe(4);
+
+  // Another copy of the page with everything 150px lower.
+  await page.goto(`${url}#changed`);
+  await page.reload();
+  await overlayReady(page);
+  await expect.poll(() => annotationCount(page)).toBe(4);
+  const lower = (r: Box) => ({ ...r, top: r.top + 150, bottom: r.bottom + 150 });
+  expect((await rectOf(page, ".wide")).top).toBeCloseTo(search.top + 150, 0);
+  expect(await edge(lower(search)), "on the visible Search").toBeGreaterThan(20);
+  expect(await edge(lower(reply)), "on Bob's Reply").toBeGreaterThan(20);
+  expect(await inkRow(page, long.left + 40, long.left + 180, long.top + 158), "on the text cut before an emoji").toBeGreaterThan(20);
+  expect(await edge(more), "the Mores can't be told apart, so it keeps its page position").toBeGreaterThan(20);
+
+  // Resizing the window switches which Search button the page shows.
+  await page.setViewportSize({ width: 900, height: 720 });
+  const narrow = await rectOf(page, ".narrow");
+  expect(narrow.left, "the narrow Search sits elsewhere").toBeGreaterThan(search.right + 100);
+  await expect.poll(() => edge(narrow), { message: "on the narrow Search" }).toBeGreaterThan(20);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => edge(lower(search)), { message: "back on the wide Search" }).toBeGreaterThan(20);
+  expect(await edge(narrow), "not where the narrow one was").toBe(0);
 });
