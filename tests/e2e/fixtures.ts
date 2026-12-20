@@ -153,7 +153,10 @@ export async function storedPage(context: BrowserContext, url: string) {
   return {
     count: record.count,
     updated: record.updated,
-    annotations: doc.getMap("annotations").toJSON() as Record<string, { anchor: { dx: number; dy: number } | null }>,
+    annotations: doc.getMap("annotations").toJSON() as Record<
+      string,
+      { anchor: { tag: string; exact: string; prefix: string; suffix: string; offset?: number; dx: number; dy: number } | null }
+    >,
     elements: Object.values(doc.getMap("elements").toJSON()) as { annotation: string; x: number; y: number }[],
   };
 }

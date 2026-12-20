@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Comment thread</title>
+<style>
+  body { margin: 0; font: 16px/24px sans-serif; background: #fff; color: #111; }
+  .thread { margin: 40px 320px 40px 120px; padding: 0; list-style: none; }
+  .comment { margin: 0 0 24px; padding: 8px; background: #f1f5f9; }
+  .comment p { margin: 0 0 8px; }
+  .comment button { width: 100px; height: 32px; font: inherit; }
+  .spacer { height: 1600px; }
+</style>
+</head>
+<body>
+  <ul class="thread"></ul>
+  <div class="spacer"></div>
+  <script>
+    // Every comment has an identical Reply button. #changed is another copy
+    // of the page: a pinned comment comes first, and the list has another
+    // generated id.
+    const changed = location.hash === "#changed";
+    const comments = [
+      ["Alice", "The revenue chart on the second slide uses last year's numbers, so the totals don't add up."],
+      ["Bob", "Looks fine to me. The totals match the spreadsheet that finance sent over on Monday morning."],
+      ["Carol", "Ship it once the chart is fixed, and send the deck to the whole team before the review."],
+    ];
+    if (changed) comments.unshift(["Dave", "Pinned: please read the style guide before you comment on this thread."]);
+    const list = document.querySelector(".thread");
+    list.id = changed ? "thread-1c9d" : "thread-8f2a";
+    for (const [name, text] of comments) {
+      const comment = document.createElement("li");
+      comment.className = "comment";
+      comment.innerHTML = `<p><b>${name}:</b> ${text}</p><button>Reply</button>`;
+      list.appendChild(comment);
+    }
+  </script>
+</body>
+</html>

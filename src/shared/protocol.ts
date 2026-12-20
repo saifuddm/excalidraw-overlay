@@ -18,15 +18,24 @@ export interface Point {
 }
 
 /**
- * Ties an annotation to a page element. dx and dy are the offset of the
- * annotation's top-left corner from the element's border box, in CSS pixels.
+ * Ties an annotation to a page element by what it says, modeled on the W3C
+ * Web Annotation text-quote selector: a quote from the element, the text
+ * around it, and its tag. It holds no path through the page, so another copy
+ * of the page with more or less content, other ids, or another width still
+ * finds the element.
  */
 export interface Anchor {
-  selector: string;
   tag: string;
-  // The element's text or, for an image or icon without any, its label or
-  // file path.
-  text: string;
+  // The first 64 characters of the element's text, whitespace collapsed or,
+  // for an image or icon without text, its alt, aria-label or title, or the
+  // path of its file.
+  exact: string;
+  // Up to 32 characters of the page's text just before and just after the
+  // element, which pick between elements with the same quote.
+  prefix: string;
+  suffix: string;
+  // The offset of the annotation's top-left corner from the element's border
+  // box, in CSS pixels.
   dx: number;
   dy: number;
 }

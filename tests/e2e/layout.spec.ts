@@ -179,3 +179,48 @@ test("a drawing nudged on its element keeps its anchor when the tab closes 100ms
   await page.close({ runBeforeUnload: true });
   expect(await storedPlacement(context, url), "still on #target, 20px lower").toEqual({ dx: 30, dy: 45 });
 });
+
+test("drawings find their elements by text in another copy of the page, with a comment before them, other ids and rewrapped text", async ({ context, page, origin }) => {
+  const url = `${origin}/thread.html`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  // Bob's comment is the second of three, each with an identical Reply button.
+  const button = await rectOf(page, "li:nth-of-type(2) button");
+  await drawRect(page, button.left - 6, button.top - 6, button.right + 6, button.bottom + 6);
+  const text = await rectOf(page, "li:nth-of-type(2) p");
+  await drawRect(page, text.left + 120, text.top + 2, text.left + 260, text.bottom - 2);
+  await switchMode(page, "browse");
+  const anchors = async () =>
+    Object.values((await storedPage(context, url))?.annotations ?? {}).map((annotation) => annotation.anchor);
+  await expect.poll(async () => (await anchors()).filter(Boolean).length).toBe(2);
+  expect(await anchors()).toContainEqual(
+    expect.objectContaining({
+      tag: "BUTTON",
+      exact: "Reply",
+      prefix: "nce sent over on Monday morning.",
+      suffix: "Carol: Ship it once the chart is",
+    }),
+  );
+  expect(await anchors()).toContainEqual(
+    expect.objectContaining({ tag: "P", exact: expect.stringMatching(/^Bob: Looks fine to me\. /) }),
+  );
+
+  // The other copy is narrower, starts with a pinned comment, and gives the
+  // list another id, so Bob's comment is third and wraps onto more lines.
+  await page.setViewportSize({ width: 900, height: 720 });
+  await page.goto(`${url}#changed`);
+  await page.reload();
+  await overlayReady(page);
+  await expect.poll(() => annotationCount(page)).toBe(2);
+  const moved = await rectOf(page, "li:nth-of-type(3) button");
+  const wrapped = await rectOf(page, "li:nth-of-type(3) p");
+  expect(wrapped.bottom - wrapped.top, "Bob's comment wraps").toBeGreaterThan(text.bottom - text.top);
+  expect(moved.top, "Bob's Reply moved down").toBeGreaterThan(button.top + 100);
+  expect(await inkRow(page, moved.left, moved.right, moved.top - 6), "on Bob's Reply").toBeGreaterThan(20);
+  expect(await inkRow(page, wrapped.left + 150, wrapped.left + 230, wrapped.top + 2), "on Bob's comment").toBeGreaterThan(20);
+  for (const other of [1, 2, 4]) {
+    const reply = await rectOf(page, `li:nth-of-type(${other}) button`);
+    expect(await inkRow(page, reply.left, reply.right, reply.top - 6), `not on comment ${other}'s Reply`).toBe(0);
+  }
+});
