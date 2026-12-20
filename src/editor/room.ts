@@ -5,7 +5,7 @@ import { ClientMessage, CloseCode, IMAGE_ID, LIMITS, PING, ServerMessage } from 
 /** The room server, from build configuration. Tests build against a local one. */
 const SERVER: string = import.meta.env.VITE_DOODLEPIN_SERVER || "https://doodlepin.1001058991.ca";
 
-// Compact once the room sent this many updates, so joining stays quick.
+// Compact once a room replays this many updates, so joining stays quick.
 const COMPACT_AT = 64;
 // A socket that hears nothing, not even a pong, for three pings is dead, as
 // after the computer sleeps. Background tabs run timers once a minute.
@@ -22,6 +22,10 @@ const STOPS: Record<number, string> = {
   [CloseCode.NotFound]: "This page's shared room is gone. Changes here stay on this computer.",
   [CloseCode.Outdated]: "Update Doodlepin to keep sharing this page.",
 };
+// Other reasons to stop: sharing on would publish a drawing without its
+// image, or one others can't build on.
+const IMAGE_NOT_SHARED = "An image here couldn't be shared, so Doodlepin stopped sharing this page. Changes here stay on this computer.";
+const IMAGE_NOT_RECEIVED = "A shared image is missing, so Doodlepin stopped syncing this page. Reload to try again.";
 
 export interface RoomHooks {
   /** The images the editor has. */
@@ -73,14 +77,13 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
   let attempts = 0;
   let retryTimer = 0;
   let pingTimer = 0;
-  // The updates this connection got from the room, merged. Compacting sends
+  // The updates the room replayed on connecting, merged. Compacting sends
   // only these, so a merge holds nothing the room didn't store as an Update.
   let received = new Y.Doc();
-  // The last seq that applied, with every one before it, so a merge never
-  // replaces an update this editor couldn't read; and how many the room sent.
+  // The last replayed seq that applied, with every one before it, so a
+  // merge never replaces an update this editor couldn't read.
   let lastSeq = 0;
   let broken = false;
-  let rows = 0;
   let synced = false;
   let backlog: Uint8Array[] = [];
   // Uploads and sends, in order, so each update follows its images.
@@ -107,6 +110,7 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
 
   /** Uploads an image. False if the room won't take it, as when it's too big. */
   async function upload(file: BinaryFileData) {
+    if (file.dataURL.length > LIMITS.imageBytes) return false;
     const response = await fetch(`${base}/images/${file.id}`, { method: "PUT", body: file.dataURL });
     if (response.status === 404 || response.status === 413) return false;
     if (!response.ok) throw new Error(`Image upload failed: ${response.status}`);
@@ -116,7 +120,7 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
   /** An image from the room, or null if it has none or it isn't an image. */
   async function download(id: string): Promise<BinaryFileData | null> {
     const response = await fetch(`${base}/images/${id}`);
-    // Its uploader couldn't store it, so no one has it.
+    // Uploaders send no update before its images, so the room lost it.
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`Image download failed: ${response.status}`);
     const dataURL = await response.text();
@@ -130,9 +134,27 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
     };
   }
 
-  /** Hands the editor an update from the room once it has the update's images. */
-  function deliver(update: Uint8Array) {
-    const fileIds = imagesIn(update);
+  /** Stops syncing for good, and says why. Nothing queued is sent. */
+  function stop(message: string) {
+    if (closed) return;
+    console.error("Doodlepin: stopped syncing with the room:", message);
+    close();
+    hooks.stopped(message);
+  }
+
+  function close() {
+    closed = true;
+    window.clearTimeout(retryTimer);
+    window.clearInterval(pingTimer);
+    socket?.close(1000);
+    socket = null;
+  }
+
+  /**
+   * Hands the editor an update from the room once it has the update's
+   * images. Without one, it stops rather than store a drawing without it.
+   */
+  function deliver(update: Uint8Array, fileIds = imagesIn(update)) {
     const have = hooks.files();
     for (const id of fileIds) uploaded.add(id);
     const images = Promise.all(
@@ -148,8 +170,10 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
         }),
     );
     incoming = incoming.then(async () => {
-      const files = (await images).filter((file) => file !== null);
+      const downloaded = await images;
       if (closed) return;
+      const files = downloaded.filter((file) => file !== null);
+      if (files.length < downloaded.length) return stop(IMAGE_NOT_RECEIVED);
       try {
         hooks.receive(update, files);
       } catch (error) {
@@ -167,38 +191,24 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
     outgoing = outgoing.then(async () => {
       const ws = socket;
       if (!ws || !synced) return;
+      // Later updates build on this one, so skipping it would strand them.
       // The whole document, on a first sync, can be too big too.
-      if (update.byteLength > LIMITS.updateBytes) {
-        console.error("Doodlepin: too big to share", update.byteLength);
-        return;
-      }
+      if (update.byteLength > LIMITS.updateBytes) return stop(STOPS[CloseCode.TooBig]);
       const files = hooks.files();
-      await Promise.all(
-        imagesIn(update).map(async (id) => {
-          if (uploaded.has(id) || !files[id] || !IMAGE_ID.test(id)) return;
-          if (await retry(() => upload(files[id]))) uploaded.add(id);
-        }),
-      );
+      const missing = imagesIn(update).filter((id) => !uploaded.has(id));
+      if (missing.some((id) => !files[id] || !IMAGE_ID.test(id))) return stop(IMAGE_NOT_SHARED);
+      const stored = await Promise.all(missing.map((id) => retry(() => upload(files[id]))));
+      if (closed) return;
+      if (stored.includes(false)) return stop(IMAGE_NOT_SHARED);
+      for (const id of missing) uploaded.add(id);
       if (socket === ws && ws.readyState === WebSocket.OPEN) ws.send(frame(ClientMessage.Update, update));
     });
   }
 
-  /** Replaces the updates the room sent with their merge, once there are many. */
-  function compactIfDue() {
-    if (rows < COMPACT_AT || lastSeq < 1) return;
-    const ws = socket!;
-    const merged = Y.encodeStateAsUpdate(received);
-    if (merged.byteLength > LIMITS.updateBytes) return;
-    outgoing = outgoing.then(() => {
-      if (socket === ws && ws.readyState === WebSocket.OPEN) ws.send(frame(ClientMessage.Compact, merged, lastSeq));
-    });
-    rows = 1;
-  }
-
-  function onFrame(bytes: Uint8Array) {
+  function onFrame(ws: WebSocket, bytes: Uint8Array) {
     if (bytes[0] === ServerMessage.Update && bytes.length > 5) {
-      const seq = new DataView(bytes.buffer, bytes.byteOffset).getUint32(1);
       const update = bytes.slice(5);
+      if (synced) return deliver(update);
       try {
         Y.applyUpdate(received, update);
       } catch (error) {
@@ -208,18 +218,25 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
         broken = true;
         return;
       }
-      if (!broken) lastSeq = seq;
-      rows++;
-      if (!synced) {
-        backlog.push(update);
-        return;
-      }
-      deliver(update);
-      compactIfDue();
+      if (!broken) lastSeq = new DataView(bytes.buffer, bytes.byteOffset).getUint32(1);
+      backlog.push(update);
     } else if (bytes[0] === ServerMessage.Synced && !synced) {
       synced = true;
       attempts = 0;
-      if (backlog.length > 0) deliver(Y.mergeUpdates(backlog));
+      // Compact only the replay, before sending anything. Once this editor
+      // sends, the room stores its updates between the ones it relays, under
+      // seqs this editor never learns, and a merge through a later seq
+      // would delete them.
+      if (backlog.length >= COMPACT_AT && lastSeq > 0) {
+        const merged = Y.encodeStateAsUpdate(received);
+        if (merged.byteLength <= LIMITS.updateBytes) ws.send(frame(ClientMessage.Compact, merged, lastSeq));
+      }
+      // The replay's history names images that only earlier versions used,
+      // which nobody needs, so fetch only the live elements' images.
+      const live = [...received.getMap<{ fileId?: unknown }>("elements").values()].flatMap((element) =>
+        typeof element.fileId === "string" ? [element.fileId] : [],
+      );
+      if (backlog.length > 0) deliver(Y.mergeUpdates(backlog), [...new Set(live)]);
       backlog = [];
       // Everything this editor has that the room doesn't, such as drawings
       // from before the page was shared or made offline.
@@ -227,7 +244,8 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
       const probe = new Y.Doc();
       Y.applyUpdate(probe, Y.encodeStateAsUpdate(received));
       if (changes(probe, missing)) send(missing);
-      compactIfDue();
+      // Live updates aren't kept: compacting uses only the replay.
+      received = new Y.Doc();
     }
     // Others, such as presence, are for later versions.
   }
@@ -242,13 +260,12 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
     received = new Y.Doc();
     lastSeq = 0;
     broken = false;
-    rows = 0;
     synced = false;
     backlog = [];
     let heard = Date.now();
     ws.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
       heard = Date.now();
-      if (typeof data !== "string") onFrame(new Uint8Array(data));
+      if (typeof data !== "string") onFrame(ws, new Uint8Array(data));
     };
     const drop = (code?: number) => {
       if (socket !== ws) return;
@@ -257,12 +274,8 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
       ws.close();
       window.clearInterval(pingTimer);
       if (closed) return;
-      const stop = code === undefined ? undefined : STOPS[code];
-      if (stop) {
-        console.error("Doodlepin: room closed", code);
-        hooks.stopped(stop);
-        return;
-      }
+      const message = code === undefined ? undefined : STOPS[code];
+      if (message) return stop(message);
       // Back off, with jitter so a room's editors don't all return at once.
       // A full room waits longest.
       const delay = code === CloseCode.RoomFull ? MAX_DELAY_MS : Math.min(MAX_DELAY_MS, 1000 * 2 ** attempts++);
@@ -280,13 +293,7 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
   return {
     /** Shares a change this editor made. */
     send,
-    close() {
-      closed = true;
-      window.clearTimeout(retryTimer);
-      window.clearInterval(pingTimer);
-      socket?.close(1000);
-      socket = null;
-    },
+    close,
   };
 }
 

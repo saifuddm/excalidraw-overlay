@@ -572,6 +572,11 @@ function save(departing = false) {
   return saving;
 }
 
+function saveSoon() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void save());
+}
+
 async function saveNow(departing: boolean) {
   if (!api || !url || !loaded) return;
   if (dirty || (departing && awaiting.size > 0)) {
@@ -579,7 +584,7 @@ async function saveNow(departing: boolean) {
     writeEdits(departing);
   }
   // A tab that only shows annotations from other tabs has nothing to store.
-  if (pending.length === 0) return;
+  if (pending.length === 0 && unsavedFileIds.size === 0) return;
   // Changes from the room can arrive while this one stores.
   const updates = pending.length;
   const fileIds = [...unsavedFileIds];
@@ -587,7 +592,7 @@ async function saveNow(departing: boolean) {
   const newFiles = fileIds.flatMap((id) => (files[id] ? [files[id]] : []));
   const count = heldIn(storedElements).size;
   try {
-    await savePage(url, Y.mergeUpdates(pending.slice(0, updates)), count, newFiles);
+    await savePage(url, updates > 0 ? Y.mergeUpdates(pending.slice(0, updates)) : null, count, newFiles);
   } catch (error) {
     dirty = true;
     throw error;
@@ -710,8 +715,7 @@ async function loadCurrentPage() {
       // Yjs passes only what was new here: a change another tab already
       // sent over the channel, and stores itself, isn't stored twice.
       pending.push(update);
-      window.clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(() => void save());
+      saveSoon();
     }
   });
   dirty = false;
@@ -742,11 +746,27 @@ async function loadCurrentPage() {
     room = joinRoom(page.room, doc, {
       files: () => api!.getFiles(),
       receive(update, files) {
-        // Stored with the update that uses them, so storage never holds an
-        // element without its image.
         api!.addFiles(files);
-        for (const file of files) unsavedFileIds.add(file.id);
-        Y.applyUpdate(nextDoc, update, REMOTE);
+        // Store the images an element starts using with the update, so
+        // storage never holds an element without its image: downloaded ones,
+        // and ones still on screen that folding may have deleted from storage,
+        // as when the room undoes a delete.
+        const used = new Set<string>(files.map((file) => file.id));
+        const onElements = (event: Y.YMapEvent<StoredElement>) =>
+          event.changes.keys.forEach((change, id) => {
+            const fileId = storedElements.get(id)?.fileId;
+            const before = (change.oldValue as StoredElement | undefined)?.fileId;
+            if (typeof fileId === "string" && fileId !== before) used.add(fileId);
+          });
+        storedElements.observe(onElements);
+        try {
+          Y.applyUpdate(nextDoc, update, REMOTE);
+        } finally {
+          storedElements.unobserve(onElements);
+        }
+        for (const id of used) unsavedFileIds.add(id);
+        // A replay that changes nothing can still bring images storage lacks.
+        if (files.length > 0) saveSoon();
       },
       stopped: (message) => api!.setToast({ message, closable: true, duration: Infinity }),
     });

@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import * as Y from "yjs";
+import { ClientMessage, ServerMessage } from "../../server/src/protocol";
 import {
   annotated,
   annotationCount,
@@ -11,6 +13,7 @@ import {
   openOverlay,
   overlayReady,
   rectOf,
+  ROOM_SERVER,
   shareIn,
   sleep,
   storedPage,
@@ -34,6 +37,38 @@ async function join(person: (name: string, width: number) => Promise<Page>, name
 async function annotate(page: Page) {
   await page.mouse.click(5, 700);
   await switchMode(page, "annotate");
+}
+
+/**
+ * Joins a room as a bare editor, with no browser: the updates the room
+ * replays, and a way to send more.
+ */
+async function bareEditor(room: string) {
+  const ws = new WebSocket(`${ROOM_SERVER.replace(/^http/, "ws")}/api/rooms/${room}/ws`);
+  ws.binaryType = "arraybuffer";
+  const replayed: Uint8Array[] = [];
+  await new Promise<void>((resolve, reject) => {
+    ws.onmessage = ({ data }) => {
+      const bytes = new Uint8Array(data as ArrayBuffer);
+      if (bytes[0] === ServerMessage.Update) replayed.push(bytes.slice(5));
+      if (bytes[0] === ServerMessage.Synced) resolve();
+    };
+    ws.onclose = ({ code }) => reject(new Error(`room closed: ${code}`));
+  });
+  return {
+    replayed,
+    send: (update: Uint8Array) => ws.send(new Uint8Array([ClientMessage.Update, ...update])),
+    close: () => ws.close(),
+  };
+}
+
+/** What a new editor would get from the room: how many updates, and the document they make. */
+async function replay(room: string) {
+  const editor = await bareEditor(room);
+  editor.close();
+  const doc = new Y.Doc();
+  for (const update of editor.replayed) Y.applyUpdate(doc, update);
+  return { updates: editor.replayed.length, elements: doc.getMap("elements").size, noise: doc.getMap("noise").size };
 }
 
 /** Green pixels in the largest Browse-layer annotation's box. */
@@ -128,8 +163,9 @@ test("a change from the room doesn't break a drag in progress", async ({ person,
   await alice.mouse.down();
   await alice.mouse.move(target.left + 50, y, { steps: 5 });
   await alice.mouse.move(target.left + 70, y, { steps: 5 });
-  const leftEdge = (page: Page, x: number) => inkPixels(page, x - 3, target.top + 35, x + 3, target.bottom - 35);
-  expect(await leftEdge(alice, target.left + 70), "the edge follows Alice's pointer").toBeGreaterThan(20);
+  // The hand-drawn edge wobbles a few pixels either way.
+  const leftEdge = (page: Page, x: number) => inkPixels(page, x - 8, target.top + 35, x + 8, target.bottom - 35);
+  await expect.poll(() => leftEdge(alice, target.left + 70), { message: "the edge follows Alice's pointer" }).toBeGreaterThan(20);
 
   // Meanwhile Bob drags it 200px down.
   const bobTarget = await rectOf(bob, "#target");
@@ -138,7 +174,7 @@ test("a change from the room doesn't break a drag in progress", async ({ person,
   await sleep(1500);
   expect(await leftEdge(alice, target.left + 70), "Bob's move didn't take the drawing from Alice").toBeGreaterThan(20);
   expect(
-    await inkPixels(alice, target.left + 27, target.top + 225, target.left + 33, target.bottom + 165),
+    await inkPixels(alice, target.left + 22, target.top + 225, target.left + 38, target.bottom + 165),
     "nor show it where Bob put it",
   ).toBe(0);
 
@@ -152,10 +188,103 @@ test("a change from the room doesn't break a drag in progress", async ({ person,
   for (const page of [alice, bob]) {
     target = await rectOf(page, "#target");
     await expect
-      .poll(() => inkPixels(page, target.left + 87, target.top + 35, target.left + 93, target.bottom - 35), {
+      .poll(() => inkPixels(page, target.left + 82, target.top + 35, target.left + 98, target.bottom - 35), {
         message: "both show it where Alice dropped it",
       })
       .toBeGreaterThan(20);
     expect(await annotated(page, "#target")).toBe(true);
   }
+});
+
+test("compacting the room never drops an update, and leaves it small", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  const alice = await join(person, "alice", 1280, url, room);
+  await openOverlay(alice);
+  const target = await rectOf(alice, "#target");
+  await drawRect(alice, target.left + 30, target.top + 25, target.right - 30, target.bottom - 25);
+  await expect.poll(async () => (await replay(room)).elements).toBe(1);
+
+  // Someone else sends more updates than it takes to compact, while Alice,
+  // whose drawing the room stored before them, is connected.
+  const other = await bareEditor(room);
+  const doc = new Y.Doc();
+  doc.on("update", (update: Uint8Array) => other.send(update));
+  for (let i = 0; i < 70; i++) doc.getMap("noise").set(String(i), i);
+  await expect.poll(async () => (await replay(room)).noise).toBe(70);
+  other.close();
+  await sleep(1000);
+  expect(await replay(room), "Alice's drawing is still in the room").toMatchObject({ elements: 1, noise: 70 });
+
+  // Rejoining replays over 64 updates, so Alice compacts them.
+  await alice.reload();
+  await overlayReady(alice);
+  await expect.poll(async () => (await replay(room)).updates, { message: "the room compacted" }).toBeLessThan(5);
+  expect(await replay(room)).toMatchObject({ elements: 1, noise: 70 });
+  await expect.poll(() => annotationCount(alice)).toBe(1);
+});
+
+test("an image deleted and restored in the room is stored again on the other side", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  const alice = await join(person, "alice", 1280, url, room);
+  const bob = await join(person, "bob", 1000, url, room);
+  const stored = async () => {
+    const page = await storedPage(bob.context(), url);
+    return [page?.count, page?.files.length];
+  };
+
+  await openOverlay(alice);
+  await alice.evaluate(() => (document.body.style.background = "#22dd33"));
+  await alice.keyboard.press("Alt+C");
+  await sleep(300);
+  await drag(alice, 700, 300, 900, 420);
+  await sleep(1500);
+  await expect.poll(stored).toEqual([1, 1]);
+
+  // The capture is still selected. Deleting it lets Bob's storage drop the image.
+  await alice.keyboard.press("Delete");
+  await expect.poll(stored).toEqual([0, 0]);
+  await alice.keyboard.press("ControlOrMeta+z");
+  await expect.poll(stored, { message: "Bob stores the image again with the drawing" }).toEqual([1, 1]);
+
+  await bob.reload();
+  await overlayReady(bob);
+  await expect.poll(() => greenInAnnotations(bob)).toBeGreaterThan(2000);
+});
+
+test("a page too big to share stops sharing, and sends nothing after", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  const alice = await person("alice", 1280);
+  await alice.goto(url);
+  await overlayReady(alice);
+  // Stored before sharing: a document over the room's 4 MiB limit.
+  const doc = new Y.Doc();
+  doc.getMap("noise").set("big", "x".repeat(5 * 1024 * 1024));
+  const worker = alice.context().serviceWorkers()[0] ?? (await alice.context().waitForEvent("serviceworker"));
+  await worker.evaluate(
+    ({ url, update }) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("updates", "readwrite");
+          tx.objectStore("updates").put({ url, id: crypto.randomUUID(), update: Uint8Array.from(update) });
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    { url, update: Array.from(Y.encodeStateAsUpdate(doc)) },
+  );
+  await shareIn(alice, room);
+
+  const editor = await openOverlay(alice);
+  await expect(editor.locator(".Toast"), "says it stopped").toContainText("too big to share");
+  const target = await rectOf(alice, "#target");
+  await drawRect(alice, target.left + 30, target.top + 25, target.right - 30, target.bottom - 25);
+  await sleep(1500);
+  expect(await replay(room), "the room got nothing, not even the new drawing").toMatchObject({ updates: 0 });
 });

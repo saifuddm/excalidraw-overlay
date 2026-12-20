@@ -140,18 +140,18 @@ export async function foldPage(
 }
 
 /**
- * Appends a change to a page's document and writes its new images. It makes
- * no request it has to wait on, so it commits even from a closing tab.
+ * Appends a change, if any, to a page's document and writes its new images.
+ * It makes no request it has to wait on, so it commits even from a closing tab.
  */
 export async function savePage(
   url: string,
-  update: Uint8Array,
+  update: Uint8Array | null,
   count: number,
   newFiles: BinaryFileData[],
 ): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([PAGES, UPDATES, FILES], "readwrite");
-  tx.objectStore(UPDATES).put({ url, id: crypto.randomUUID(), update });
+  if (update) tx.objectStore(UPDATES).put({ url, id: crypto.randomUUID(), update });
   tx.objectStore(PAGES).put({ url, count, folded: false, updated: Date.now() } satisfies PageRecord);
   const files = tx.objectStore(FILES);
   for (const file of newFiles) files.put({ url, id: file.id, file });

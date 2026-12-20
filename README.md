@@ -121,7 +121,7 @@ npm run test:e2e       # builds release/chrome against a local room server, then
 npm run test:sites     # the same checks on live sites; run by hand, not in CI
 ```
 
-The tests need Playwright's Chromium once: `npx playwright install chromium`. The e2e tests also start the room server with `wrangler dev` on port 8790, so run `npm ci` in `server/` first.
+The tests need Playwright's Chromium once: `npx playwright install chromium`. The e2e tests also start the room server with `wrangler dev` on port 8790, so run `npm ci` in `server/` first. That leaves `release/chrome` built against the local server, so rebuild with `npm run build:chrome` before loading it to share.
 
 Load `release/chrome` with **Load unpacked** in `chrome://extensions`. For Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and pick `release/firefox/manifest.json`.
 
