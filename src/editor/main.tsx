@@ -104,6 +104,9 @@ let cursorsShown = false;
 // The page load the room belongs to, and the latest read of the page's room.
 let roomLoad = 0;
 let roomRead = 0;
+// Counts the page's room changes, so a share still waiting on the server
+// gives way when the user stops or another tab's room wins meanwhile.
+let roomChanges = 0;
 // The version of each element when it last matched the document. A newer
 // one is the user's edit, not yet written.
 let matched = new Map<string, number>();
@@ -762,6 +765,7 @@ function placeCursors(positions: Record<string, Point>) {
  */
 function switchRoom(record: RoomRecord | null) {
   if ((record?.room ?? null) === (roomRecord?.room ?? null)) return;
+  roomChanges++;
   room?.close();
   room = null;
   roomRecord = null;
@@ -877,11 +881,15 @@ async function share(name?: string) {
       room?.setPresence(ownPresence());
     }
     if (roomRecord) return;
+    const changes = roomChanges;
     const created = { room: await createRoom(), key: randomKey() };
     if (id !== loadId) throw new PageChanged();
-    // Another tab may have shared the page meanwhile: then its room wins.
+    // Another tab's room won, or the user stopped sharing, meanwhile.
+    if (roomChanges !== changes) return;
+    // Another tab may have shared the page and this one not heard yet:
+    // then its room wins.
     const record = await setRoomIf(pageUrl, null, created);
-    if (id !== loadId) return;
+    if (id !== loadId || roomChanges !== changes) return;
     switchRoom(record);
     // Open tabs of the page join too.
     channel?.postMessage({ room: true });

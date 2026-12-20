@@ -39,6 +39,7 @@ This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw o
 - The people in the panel are whoever sent presence: an editor that sends none gets every update and presence and shows nowhere. Don't treat the avatars as the room's members; phase 5 needs a roster from the room.
 - The profile (`doodlepin-profile` in `chrome.storage.local`) holds the user's name and a random browser ID that goes to everyone in every room, so it must never be a credential. Owner or write tokens belong in the `rooms` store.
 - `rooms` records carry no version: read one without a version as a plaintext version 1 room.
+- The content script notices a single-page app's navigation through the Navigation API's `currententrychange`, with a one-second poll as a fallback, and hides the old scene at once. Until the new page's scene is ready it anchors nothing, neither drawings nor the pointer, so nothing on the new page is quoted to the old page or its room.
 - Every change to the editor's room goes through `switchRoom` in `src/editor/main.tsx`, which closes the last connection first. Sharing and joining write `rooms` with `setRoomIf`, a compare-and-set, so two tabs sharing at once end up in one room.
 - Don't import CSS into the content script without `?inline`: crxjs would add it to the manifest and inject it into every page.
 

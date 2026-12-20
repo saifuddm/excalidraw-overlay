@@ -188,11 +188,13 @@ export function createEditorBridge(
   let pointer: Point | null = null;
   let pointerPending = false;
   let pointerTimer = 0;
+  // The page key the editor has loaded, or is loading.
+  let href = pageKey(location.href);
   // The element each other person's cursor was last found on.
   const cursorTargets = new Map<string, { anchor: Anchor; target: Target | null }>();
 
   function trackPointer(point: Point | null) {
-    if (!shared) return;
+    if (!shared || !ready) return;
     pointer = point;
     pointerPending = true;
     if (!pointerTimer) pointerTimer = window.setTimeout(anchorPointer, CURSOR_MS);
@@ -210,6 +212,10 @@ export function createEditorBridge(
     pointerTimer = 0;
     if (!pointerPending) return;
     pointerPending = false;
+    // A single-page app may have moved on before the page check noticed:
+    // the page's text then belongs to a page the room isn't for.
+    checkPage();
+    if (!ready) return;
     let cursor: Cursor | null = null;
     if (pointer) {
       // Find the page element under the pointer, not the editor.
@@ -284,6 +290,11 @@ export function createEditorBridge(
         if (mode === "annotate") sendView();
         return;
       case "anchorRequest": {
+        // A request from the last page's scene, before the next one loads,
+        // must not quote the new page. The editor saves those drawings
+        // where they are when it leaves the page.
+        checkPage();
+        if (!ready) return;
         // Anchoring finds the text under each drawing by hit testing, which
         // the editor frame would otherwise catch.
         const events = iframe.style.pointerEvents;
@@ -343,9 +354,10 @@ export function createEditorBridge(
   });
 
   // Single-page apps change the URL without reloading the content script.
-  // Fragment changes keep the same page and scene.
-  let href = pageKey(location.href);
-  window.setInterval(() => {
+  // Fragment changes keep the same page and scene. The old scene hides at
+  // once, so nothing drawn or pointed at on the new page goes to the old
+  // page or its room.
+  function checkPage() {
     if (pageKey(location.href) === href) return;
     href = pageKey(location.href);
     resetPointer();
@@ -356,7 +368,11 @@ export function createEditorBridge(
     anchors = {};
     resolved.clear();
     send({ type: "page" });
-  }, 1000);
+  }
+  // Chromium says when the URL changes. The poll covers browsers without
+  // the Navigation API, which leave the old scene up to a second.
+  (window as { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", checkPage);
+  window.setInterval(checkPage, 1000);
 
   return {
     setMode(next: Mode) {

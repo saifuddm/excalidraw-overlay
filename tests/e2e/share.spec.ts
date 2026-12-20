@@ -1,10 +1,12 @@
 import type { BrowserContext, Frame, Page } from "@playwright/test";
 import { PNG } from "pngjs";
+import * as Y from "yjs";
 import { ServerMessage } from "../../server/src/protocol";
 import {
   annotated,
   annotationCount,
   createRoom,
+  drag,
   drawRect,
   editorFrame,
   expect,
@@ -54,20 +56,27 @@ interface Heard {
   cursor: { anchor: { exact: string } | null } | null;
 }
 
-/** Listens in a room with a bare socket that sends nothing, and keeps the presence frames it hears. */
+/**
+ * Listens in a room with a bare socket that sends nothing, and keeps the
+ * presence frames it hears and the document its updates make.
+ */
 async function listen(room: string) {
   const ws = new WebSocket(`${ROOM_SERVER.replace(/^http/, "ws")}/api/rooms/${room}/ws`);
   ws.binaryType = "arraybuffer";
   const heard: Heard[] = [];
+  const doc = new Y.Doc();
   await new Promise<void>((resolve, reject) => {
     ws.onmessage = ({ data }) => {
       const bytes = new Uint8Array(data as ArrayBuffer);
       if (bytes[0] === ServerMessage.Presence) heard.push(JSON.parse(new TextDecoder().decode(bytes.subarray(5))));
+      if (bytes[0] === ServerMessage.Update) Y.applyUpdate(doc, bytes.slice(5));
       if (bytes[0] === ServerMessage.Synced) resolve();
     };
     ws.onclose = ({ code }) => reject(new Error(`room closed: ${code}`));
   });
-  return { heard, close: () => ws.close() };
+  const quotes = () =>
+    [...doc.getMap<{ anchor: { exact: string } | null }>("annotations").values()].map((frame) => frame.anchor?.exact);
+  return { heard, elements: () => doc.getMap("elements").size, quotes, close: () => ws.close() };
 }
 
 /** The join page for a link, after the share page hands it over. */
@@ -297,63 +306,81 @@ test("a join prompt that's out of date asks again before joining", async ({ pers
   expect((await roomEntry(bob.context(), url))?.room).toBe(second);
 });
 
-test("two tabs sharing a page at once end up in one room, and stopping closes it", async ({ person, origin }) => {
-  const url = `${origin}${PAGE}`;
-  const alice = await person("alice", 1280);
-  await alice.goto(url);
-  await overlayReady(alice);
-  await named(alice.context(), "Alice");
-  await openOverlay(alice);
-  // Holds this tab's request for a room, and counts its sockets.
-  const editor = await editorFrame(alice);
-  await editor.evaluate(() => {
-    const w = window as unknown as { sockets: WebSocket[]; held: boolean; release?: () => void };
-    w.sockets = [];
-    const Socket = WebSocket;
-    window.WebSocket = class extends Socket {
-      constructor(url: string | URL) {
-        super(url);
-        w.sockets.push(this);
-      }
+for (const stopFirst of [false, true]) {
+  test(`two tabs sharing a page at once end up in one room, and stopping closes it${stopFirst ? ", even before the slower share returns" : ""}`, async ({
+    person,
+    origin,
+  }) => {
+    const url = `${origin}${PAGE}`;
+    const alice = await person("alice", 1280);
+    await alice.goto(url);
+    await overlayReady(alice);
+    await named(alice.context(), "Alice");
+    await openOverlay(alice);
+    // Holds this tab's request for a room, and counts its sockets.
+    const editor = await editorFrame(alice);
+    await editor.evaluate(() => {
+      const w = window as unknown as { sockets: WebSocket[]; held: boolean; release?: () => void };
+      w.sockets = [];
+      const Socket = WebSocket;
+      window.WebSocket = class extends Socket {
+        constructor(url: string | URL) {
+          super(url);
+          w.sockets.push(this);
+        }
+      };
+      const fetch = window.fetch;
+      window.fetch = (input, init) => {
+        if (init?.method !== "POST" || w.held) return fetch(input, init);
+        w.held = true;
+        return new Promise((resolve) => (w.release = () => resolve(fetch(input, init))));
+      };
+    });
+    const open = () =>
+      editor.evaluate(
+        () => (window as unknown as { sockets: WebSocket[] }).sockets.filter((ws) => ws.readyState <= WebSocket.OPEN).length,
+      );
+    const release = async () => {
+      await editor.evaluate(() => (window as unknown as { release: () => void }).release());
+      await sleep(1500);
     };
-    const fetch = window.fetch;
-    window.fetch = (input, init) => {
-      if (init?.method !== "POST" || w.held) return fetch(input, init);
-      w.held = true;
-      return new Promise((resolve) => (w.release = () => resolve(fetch(input, init))));
-    };
+    const panel = await panelFrame(alice);
+    await panel.locator("button.share").click();
+    await expect.poll(() => editor.evaluate(() => !!(window as unknown as { release?: () => void }).release)).toBe(true);
+
+    // Another tab shares the page meanwhile, and this one joins its room.
+    const other = await alice.context().newPage();
+    await other.goto(url);
+    await overlayReady(other);
+    await openOverlay(other);
+    const otherPanel = await panelFrame(other);
+    await otherPanel.locator("button.share").click();
+    await expect(otherPanel.locator(".link")).toHaveText(/^http/);
+    const room = (await roomEntry(alice.context(), url))!.room;
+    await expect(panel.locator(".link")).toContainText(`/r/${room}#`);
+
+    if (!stopFirst) {
+      // This tab's room arrives late, and loses.
+      await release();
+      expect((await roomEntry(alice.context(), url))?.room).toBe(room);
+      await expect(panel.locator(".link")).toContainText(`/r/${room}#`);
+      expect(await open(), "one connection").toBe(1);
+    }
+
+    await settle();
+    await panel.getByRole("button", { name: "Stop sharing" }).click();
+    await expect.poll(() => roomEntry(alice.context(), url)).toBeNull();
+    await expect.poll(open, { message: "and none after stopping" }).toBe(0);
+
+    if (stopFirst) {
+      // The room that arrives after Stop doesn't share the page again.
+      await release();
+      expect(await roomEntry(alice.context(), url), "still stopped").toBeNull();
+      expect(await open(), "still no connection").toBe(0);
+      await expect(panel.locator("button.share")).toHaveText("Share");
+    }
   });
-  const open = () =>
-    editor.evaluate(
-      () => (window as unknown as { sockets: WebSocket[] }).sockets.filter((ws) => ws.readyState <= WebSocket.OPEN).length,
-    );
-  const panel = await panelFrame(alice);
-  await panel.locator("button.share").click();
-  await expect.poll(() => editor.evaluate(() => !!(window as unknown as { release?: () => void }).release)).toBe(true);
-
-  // Another tab shares the page meanwhile, and this one joins its room.
-  const other = await alice.context().newPage();
-  await other.goto(url);
-  await overlayReady(other);
-  await openOverlay(other);
-  const otherPanel = await panelFrame(other);
-  await otherPanel.locator("button.share").click();
-  await expect(otherPanel.locator(".link")).toHaveText(/^http/);
-  const room = (await roomEntry(alice.context(), url))!.room;
-  await expect(panel.locator(".link")).toContainText(`/r/${room}#`);
-
-  // This tab's room arrives late, and loses.
-  await editor.evaluate(() => (window as unknown as { release: () => void }).release());
-  await sleep(1500);
-  expect((await roomEntry(alice.context(), url))?.room).toBe(room);
-  await expect(panel.locator(".link")).toContainText(`/r/${room}#`);
-  expect(await open(), "one connection").toBe(1);
-
-  await settle();
-  await panel.getByRole("button", { name: "Stop sharing" }).click();
-  await expect.poll(() => roomEntry(alice.context(), url)).toBeNull();
-  await expect.poll(open, { message: "and none after stopping" }).toBe(0);
-});
+}
 
 test("the room sees a cursor only while annotating, and never one from the page before", async ({ person, origin }) => {
   const url = `${origin}${PAGE}`;
@@ -395,6 +422,32 @@ test("the room sees a cursor only while annotating, and never one from the page 
   await expect.poll(() => nextListener.heard.length, { timeout: 10_000 }).toBeGreaterThan(0);
   expect(nextListener.heard[0].cursor, "the next page's room starts with no cursor").toBeNull();
   expect(nextListener.heard.some((presence) => presence.cursor?.anchor?.exact === "Target box")).toBe(false);
+
+  // Pointing or drawing at once after the page moves on to one that isn't
+  // shared sends the room nothing of the new page.
+  const before = listener.heard.length;
+  await alice.mouse.move(5, 5);
+  await alice.keyboard.press("r");
+  const drawn = nextListener.elements();
+  await alice.evaluate(() => {
+    history.pushState({}, "", location.pathname + "?center&elsewhere");
+    document.getElementById("target")!.textContent = "Other place";
+  });
+  await pointAtTarget();
+  const box = await rectOf(alice, "#target");
+  await drag(alice, box.left + 30, box.top + 25, box.right - 30, box.bottom - 25);
+  await sleep(1500);
+  expect(nextListener.elements(), "nothing drawn reaches the room of the page before").toBe(drawn);
+  expect(nextListener.quotes()).not.toContain("Other place");
+  expect(await roomEntry(alice.context(), `${origin}/page.html?center&elsewhere`), "the new page isn't shared").toBeNull();
+  expect(
+    listener.heard.slice(before).some((presence) => presence.cursor?.anchor?.exact === "Other place"),
+    "the room of the page before never hears the new page's text",
+  ).toBe(false);
+  expect(
+    nextListener.heard.some((presence) => presence.cursor?.anchor?.exact === "Other place"),
+    "nor does the room of the page in between",
+  ).toBe(false);
   listener.close();
   nextListener.close();
 });
