@@ -264,24 +264,35 @@ export async function clickToolbar(page: Page, label: string) {
  * whether a pane clips it.
  */
 export async function annotations(page: Page): Promise<(Box & { visible: boolean; clipped: boolean })[]> {
-  const { cdp, found: canvases } = await findNodes(
-    page,
-    (node) => node.nodeName === "CANVAS" && Boolean(node.attributes?.includes("data-unit")),
-  );
-  const boxes = [];
-  for (const node of canvases) {
-    const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";
-    const clipped = style.includes("inset(");
-    try {
-      const { model } = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId });
-      const [x1, y1, x2, , , y3] = model.border;
-      boxes.push({ left: x1, top: y1, right: x2, bottom: y3, visible: true, clipped });
-    } catch {
-      // A hidden canvas has no box.
-      boxes.push({ left: 0, top: 0, right: 0, bottom: 0, visible: false, clipped });
+  // The layer replaces its canvases when it redraws, which can happen between
+  // finding them and measuring them. Then the whole read starts over.
+  for (let attempt = 0; ; attempt++) {
+    const { cdp, found: canvases } = await findNodes(
+      page,
+      (node) => node.nodeName === "CANVAS" && Boolean(node.attributes?.includes("data-unit")),
+    );
+    const boxes = [];
+    let stale = false;
+    for (const node of canvases) {
+      const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";
+      const clipped = style.includes("inset(");
+      try {
+        const { model } = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId });
+        const [x1, y1, x2, , , y3] = model.border;
+        boxes.push({ left: x1, top: y1, right: x2, bottom: y3, visible: true, clipped });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("Could not find node") && attempt < 5) {
+          stale = true;
+          break;
+        }
+        // A hidden canvas has no box.
+        if (!message.includes("Could not compute box model")) throw error;
+        boxes.push({ left: 0, top: 0, right: 0, bottom: 0, visible: false, clipped });
+      }
     }
+    if (!stale) return boxes;
   }
-  return boxes;
 }
 
 export const annotationCount = async (page: Page) => (await annotations(page)).length;

@@ -69,8 +69,10 @@ let origins = new Map<string, Point>();
 let postedAnchors: Record<string, Anchor | null> | null = null;
 // Anchors from the page, written to the document on the next save.
 let staged = new Map<string, Anchor | null>();
-// Annotations edited since they were last anchored. Until their new anchors
-// arrive, their saved anchors place them by where they were.
+// Annotations edited since they were last anchored. Their edits are saved
+// once their new anchors arrive, or at their page position if the tab
+// leaves first, so storage never pairs an edit with an anchor it may have
+// moved off.
 let awaiting = new Set<string>();
 // The bounds of each annotation when it was last anchored or moved to its
 // anchor. Bounds that differ mean the user edited it, so it needs a new anchor.
@@ -305,15 +307,15 @@ function writeEdits(departing: boolean) {
         staged.delete(key);
         awaiting.add(key);
       }
+      if (awaiting.has(key) && !staged.has(key) && !departing) continue;
       const frame = annotations.get(key);
       // A unit can take the key of an annotation it doesn't hold, as when
       // ungrouping. Like a new one, it starts at its top-left corner.
       const held = frame && elements.some((element) => storedElements.get(element.id)?.annotation === key);
       const origin = held ? origins.get(key)! : { x: bounds.x, y: bounds.y };
       origins.set(key, origin);
-      // A tab that's leaving won't hear the new anchors it waits for, and an
-      // edit may have moved a drawing off its anchor element, so it saves
-      // them where they are on the page.
+      // A tab that's leaving won't hear the new anchors it waits for, so it
+      // saves those annotations where they are on the page.
       if (!held || staged.has(key) || (departing && awaiting.has(key))) {
         const anchor = staged.get(key);
         if (staged.delete(key)) awaiting.delete(key);
@@ -835,6 +837,9 @@ createRoot(document.getElementById("root")!).render(
       // app state, and saving on that would retry in a loop.
       if (edited && !gesture) {
         edited = false;
+        // Ask for anchors as the gesture ends, since edits wait for them.
+        window.clearTimeout(anchorTimer);
+        anchorEditedUnits();
         window.clearTimeout(saveTimer);
         saveTimer = window.setTimeout(() => void save());
       }

@@ -160,3 +160,22 @@ for (const delay of [0, 100]) {
     expect(unit.left + 8, "at the page position it was dropped at").toBeCloseTo(box.left + 330, 0);
   });
 }
+
+test("a drawing nudged on its element keeps its anchor when the tab closes 100ms later", async ({ context, page, origin }) => {
+  const url = `${origin}/page.html?center`;
+  await page.goto(url);
+  await overlayReady(page);
+  await openOverlay(page);
+  const box = await rectOf(page, "#target");
+  await drawRect(page, box.left + 30, box.top + 25, box.left + 130, box.top + 75);
+  await switchMode(page, "browse");
+  await expect.poll(() => storedPlacement(context, url), { message: "anchored to #target" }).toEqual({ dx: 30, dy: 25 });
+
+  await page.mouse.click(5, 700);
+  await switchMode(page, "annotate");
+  await page.keyboard.press("v");
+  await drag(page, box.left + 30, box.top + 50, box.left + 30, box.top + 70);
+  await sleep(100);
+  await page.close({ runBeforeUnload: true });
+  expect(await storedPlacement(context, url), "still on #target, 20px lower").toEqual({ dx: 30, dy: 45 });
+});
