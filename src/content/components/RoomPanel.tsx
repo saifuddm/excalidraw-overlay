@@ -41,7 +41,8 @@ export default function RoomPanel({ connect }: RoomPanelProps) {
       const next: PanelPlace = {
         side: slot.left + slot.width / 2 > clientWidth / 2 ? "right" : "left",
         up,
-        maxHeight: Math.max(0, Math.min(MAX_HEIGHT, (up ? above : below) - EDGE)),
+        // The frame's height is in its own CSS pixels, which a zoomed page enlarges.
+        maxHeight: Math.max(0, Math.min(MAX_HEIGHT, ((up ? above : below) - EDGE) / (slotRef.current?.currentCSSZoom || 1))),
       };
       setPlace((last) =>
         last.side === next.side && last.up === next.up && last.maxHeight === next.maxHeight ? last : next,

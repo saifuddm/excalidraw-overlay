@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 import { PNG } from "pngjs";
-import { type Box, inkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, sleep, switchMode, test } from "./fixtures";
+import { type Box, inkPixels, drawRect, expect, openOverlay, overlayReady, rectOf, setStorage, sleep, switchMode, test } from "./fixtures";
 
 async function open(page: Page, origin: string, mode: string) {
+  // The toolbar waits at the bottom, clear of the drawings these tests count.
+  await setStorage(page.context(), { "doodlepin-bar-position": { x: 0, y: 10_000 } });
   await page.goto(`${origin}/edge.html?m=${mode}`);
   await overlayReady(page);
   return openOverlay(page, { x: 1270, y: 700 });
