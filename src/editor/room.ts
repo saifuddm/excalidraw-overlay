@@ -12,8 +12,10 @@ const COMPACT_AT = 64;
 const PING_MS = 30_000;
 const MAX_DELAY_MS = 30_000;
 
-// Images Excalidraw draws. Anyone in a room can upload anything.
-const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp|svg\+xml|bmp|avif);base64,[A-Za-z0-9+/]*={0,2}$/;
+// Excalidraw's image types (IMAGE_MIME_TYPES). Editors upload and accept
+// only these, since anyone in a room can upload anything, and an editor
+// that receives another stops.
+const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp|svg\+xml|bmp|x-icon|avif|jfif);base64,[A-Za-z0-9+/]*={0,2}$/;
 
 // Close codes after which reconnecting can't help, and what to tell the user.
 const STOPS: Record<number, string> = {
@@ -25,7 +27,7 @@ const STOPS: Record<number, string> = {
 // Other reasons to stop: sharing on would publish a drawing without its
 // image, or one others can't build on.
 const IMAGE_NOT_SHARED = "An image here couldn't be shared, so Doodlepin stopped sharing this page. Changes here stay on this computer.";
-const IMAGE_NOT_RECEIVED = "A shared image is missing, so Doodlepin stopped syncing this page. Reload to try again.";
+const IMAGE_NOT_RECEIVED = "A shared image is missing or unreadable, so Doodlepin stopped syncing this page. Changes here stay on this computer.";
 
 export interface RoomHooks {
   /** The images the editor has. */
@@ -95,9 +97,9 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
   const downloads = new Map<string, Promise<BinaryFileData | null>>();
   const base = `${SERVER}/api/rooms/${room}`;
 
-  /** Retries a request until it settles or the room closes. */
-  async function retry<T>(request: () => Promise<T>): Promise<T | null> {
-    for (let delay = 1000; !closed; delay = Math.min(delay * 2, MAX_DELAY_MS)) {
+  /** Retries a request until it settles, or until live() is false. */
+  async function retry<T>(request: () => Promise<T>, live = () => !closed): Promise<T | null> {
+    for (let delay = 1000; live(); delay = Math.min(delay * 2, MAX_DELAY_MS)) {
       try {
         return await request();
       } catch (error) {
@@ -110,7 +112,6 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
 
   /** Uploads an image. False if the room won't take it, as when it's too big. */
   async function upload(file: BinaryFileData) {
-    if (file.dataURL.length > LIMITS.imageBytes) return false;
     const response = await fetch(`${base}/images/${file.id}`, { method: "PUT", body: file.dataURL });
     if (response.status === 404 || response.status === 413) return false;
     if (!response.ok) throw new Error(`Image upload failed: ${response.status}`);
@@ -185,23 +186,31 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
 
   /**
    * Sends an update after uploading the images it uses. With no synced
-   * socket it waits: the next connection sends everything the room lacks.
+   * socket it drops it: the next connection's catch-up sends everything the
+   * room lacks.
    */
   function send(update: Uint8Array) {
+    // Bound to this socket now: an update queued for an earlier one must not
+    // reach the next before its catch-up, which holds it anyway.
+    const ws = socket;
+    if (!ws || !synced) return;
+    const current = () => socket === ws && !closed;
     outgoing = outgoing.then(async () => {
-      const ws = socket;
-      if (!ws || !synced) return;
+      if (!current()) return;
       // Later updates build on this one, so skipping it would strand them.
       // The whole document, on a first sync, can be too big too.
       if (update.byteLength > LIMITS.updateBytes) return stop(STOPS[CloseCode.TooBig]);
       const files = hooks.files();
       const missing = imagesIn(update).filter((id) => !uploaded.has(id));
-      if (missing.some((id) => !files[id] || !IMAGE_ID.test(id))) return stop(IMAGE_NOT_SHARED);
-      const stored = await Promise.all(missing.map((id) => retry(() => upload(files[id]))));
-      if (closed) return;
+      // Never publish an image others would reject.
+      const shareable = (id: string) =>
+        files[id] && IMAGE_ID.test(id) && files[id].dataURL.length <= LIMITS.imageBytes && IMAGE_DATA_URL.test(files[id].dataURL);
+      if (!missing.every(shareable)) return stop(IMAGE_NOT_SHARED);
+      const stored = await Promise.all(missing.map((id) => retry(() => upload(files[id]), current)));
+      if (!current()) return;
       if (stored.includes(false)) return stop(IMAGE_NOT_SHARED);
       for (const id of missing) uploaded.add(id);
-      if (socket === ws && ws.readyState === WebSocket.OPEN) ws.send(frame(ClientMessage.Update, update));
+      if (ws.readyState === WebSocket.OPEN) ws.send(frame(ClientMessage.Update, update));
     });
   }
 
@@ -257,6 +266,7 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     socket = ws;
+    outgoing = Promise.resolve();
     received = new Y.Doc();
     lastSeq = 0;
     broken = false;

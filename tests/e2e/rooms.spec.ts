@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import * as Y from "yjs";
 import { ClientMessage, ServerMessage } from "../../server/src/protocol";
 import {
@@ -287,4 +288,107 @@ test("a page too big to share stops sharing, and sends nothing after", async ({ 
   await drawRect(alice, target.left + 30, target.top + 25, target.right - 30, target.bottom - 25);
   await sleep(1500);
   expect(await replay(room), "the room got nothing, not even the new drawing").toMatchObject({ updates: 0 });
+});
+
+test("after a reconnect, the catch-up goes out before anything queued for the old socket", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  const alice = await join(person, "alice", 1280, url, room);
+  const editor = await openOverlay(alice);
+  // Records the socket, holds the first image upload, and can keep the
+  // editor offline.
+  await editor.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data) {
+      w.socket = this;
+      return send.call(this, data);
+    };
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.method !== "PUT" || w.release) return fetch(input, init);
+      return new Promise((resolve) => (w.release = () => resolve(fetch(input, init))));
+    };
+    const Socket = WebSocket;
+    window.WebSocket = class extends Socket {
+      constructor(url: string | URL) {
+        super(w.offline ? "ws://127.0.0.1:9/" : url);
+      }
+    };
+  });
+  const target = await rectOf(alice, "#target");
+  await drawRect(alice, target.left + 30, target.top + 25, target.right - 30, target.bottom - 25);
+  await expect.poll(async () => (await replay(room)).elements).toBe(1);
+
+  // A capture waits on its upload when the connection drops.
+  await alice.keyboard.press("Alt+C");
+  await sleep(300);
+  await drag(alice, 700, 300, 900, 420);
+  await sleep(1500);
+  await editor.evaluate(() => {
+    const w = window as unknown as { offline: boolean; socket: WebSocket };
+    w.offline = true;
+    w.socket.close();
+  });
+  // An edit while offline.
+  await drawRect(alice, 400, 560, 520, 620);
+  await editor.evaluate(() => ((window as unknown as { offline: boolean }).offline = false));
+  // Reconnected and caught up, its own image upload not held.
+  await expect.poll(async () => (await replay(room)).elements, { timeout: 15_000 }).toBe(4);
+  await editor.evaluate(() => (window as unknown as { release: () => void }).release());
+  await sleep(1500);
+
+  const { replayed } = await bareEditor(room);
+  expect(replayed.length, "the first drawing, then one catch-up").toBe(2);
+  const doc = new Y.Doc();
+  for (const update of replayed) Y.applyUpdate(doc, update);
+  expect(doc.getMap("elements").size).toBe(4);
+  expect(doc.store.pendingStructs, "nothing waits on a missing update").toBeNull();
+});
+
+test("an .ico image from the room syncs", async ({ person, origin }) => {
+  const room = await createRoom();
+  const url = `${origin}${PAGE}`;
+  // Another editor adds an image element whose file is an icon.
+  const png = new PNG({ width: 16, height: 16 });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([34, 221, 51, 255], i);
+  const image = PNG.sync.write(png);
+  const header = Buffer.alloc(22);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  header.writeUInt8(16, 6);
+  header.writeUInt8(16, 7);
+  header.writeUInt16LE(1, 10);
+  header.writeUInt16LE(32, 12);
+  header.writeUInt32LE(image.length, 14);
+  header.writeUInt32LE(22, 18);
+  const dataURL = `data:image/x-icon;base64,${Buffer.concat([header, image]).toString("base64")}`;
+  const put = await fetch(`${ROOM_SERVER}/api/rooms/${room}/images/icon`, { method: "PUT", body: dataURL });
+  expect(put.status).toBe(201);
+  const other = await bareEditor(room);
+  const doc = new Y.Doc();
+  doc.on("update", (update: Uint8Array) => other.send(update));
+  doc.transact(() => {
+    doc.getMap("annotations").set("icon-unit", { anchor: null, x: 600, y: 300 });
+    doc.getMap("elements").set("icon-element", {
+      annotation: "icon-unit",
+      id: "icon-element",
+      type: "image",
+      fileId: "icon",
+      status: "saved",
+      x: 0,
+      y: 0,
+      width: 64,
+      height: 64,
+      angle: 0,
+      index: "a0",
+    });
+  });
+  await expect.poll(async () => (await replay(room)).elements).toBe(1);
+  other.close();
+
+  const bob = await join(person, "bob", 1000, url, room);
+  await expect.poll(() => annotationCount(bob), { message: "Bob gets it" }).toBe(1);
+  await expect.poll(async () => (await storedPage(bob.context(), url))?.files).toEqual(["icon"]);
+  await expect.poll(() => greenInAnnotations(bob)).toBeGreaterThan(500);
 });
