@@ -28,9 +28,13 @@ interface PageRecord {
 export function pageKey(href: string): string {
   const url = new URL(href);
   url.hash = "";
-  for (const name of [...url.searchParams.keys()]) {
-    if (/^(utm_|fbclid$|gclid$)/.test(name)) url.searchParams.delete(name);
-  }
+  // Firefox content scripts can't iterate searchParams.keys() ("is not
+  // iterable"), so collect the names with forEach.
+  const tracking: string[] = [];
+  url.searchParams.forEach((_, name) => {
+    if (/^(utm_|fbclid$|gclid$)/.test(name)) tracking.push(name);
+  });
+  for (const name of tracking) url.searchParams.delete(name);
   return url.href;
 }
 
