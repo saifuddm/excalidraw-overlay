@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import * as Y from "yjs";
 
 const EXT_DIR = path.resolve(process.env.EXT_DIR ?? "release/chrome");
 const PAGES = path.join(import.meta.dirname, "pages");
@@ -103,11 +104,13 @@ export async function openOverlay(page: Page, at = { x: 900, y: 650 }) {
   return editorShown(page);
 }
 
-export async function drag(page: Page, x1: number, y1: number, x2: number, y2: number) {
+/** Drags, holding still for hold ms before letting go. */
+export async function drag(page: Page, x1: number, y1: number, x2: number, y2: number, hold = 0) {
   await page.mouse.move(x1, y1);
   await page.mouse.down();
   await page.mouse.move((x1 + x2) / 2, (y1 + y2) / 2, { steps: 5 });
   await page.mouse.move(x2, y2, { steps: 5 });
+  await sleep(hold);
   await page.mouse.up();
 }
 
@@ -118,16 +121,66 @@ export async function drawRect(page: Page, x1: number, y1: number, x2: number, y
   await sleep(800);
 }
 
+/**
+ * A page's stored record, read from the service worker: reloading a tab to
+ * check would save its drawings again and hide what another tab did.
+ */
+export async function storedPage(context: BrowserContext, url: string) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const record = await worker.evaluate(
+    (url) =>
+      new Promise<{ count: number; updated: number; updates: number[][] } | undefined>((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction(["pages", "updates"]);
+          const page = tx.objectStore("pages").get(url);
+          const updates = tx.objectStore("updates").getAll(IDBKeyRange.bound([url], [url, []]));
+          tx.oncomplete = () =>
+            resolve(
+              page.result && {
+                ...page.result,
+                updates: updates.result.map((entry) => Array.from(entry.update as Uint8Array)),
+              },
+            );
+        };
+      }),
+    url,
+  );
+  if (!record) return undefined;
+  const doc = new Y.Doc();
+  for (const update of record.updates) Y.applyUpdate(doc, Uint8Array.from(update));
+  return {
+    count: record.count,
+    updated: record.updated,
+    annotations: doc.getMap("annotations").toJSON() as Record<string, { anchor: { dx: number; dy: number } | null }>,
+    elements: Object.values(doc.getMap("elements").toJSON()) as { annotation: string; x: number; y: number }[],
+  };
+}
+
+/** Where a page's only annotation is stored: its anchor's offset to the top-left of its elements. */
+export async function storedPlacement(context: BrowserContext, url: string) {
+  const stored = await storedPage(context, url);
+  const anchor = Object.values(stored?.annotations ?? {})[0]?.anchor;
+  if (!stored || !anchor) return null;
+  return {
+    dx: Math.round(anchor.dx + Math.min(...stored.elements.map((element) => element.x))),
+    dy: Math.round(anchor.dy + Math.min(...stored.elements.map((element) => element.y))),
+  };
+}
+
 /** Switches mode with its shortcut and lets the editor and layer settle. */
 export async function switchMode(page: Page, mode: "browse" | "annotate") {
   await page.keyboard.press(mode === "browse" ? "Alt+B" : "Alt+A");
   await sleep(800);
 }
 
-// Pixels of a pen color: red, the default, or blue.
+// Pixels of a pen color: red, the default, or blue. Green is no pen's, for
+// telling captured images apart.
 const INK = {
   red: (r: number, g: number, b: number) => r > 150 && g < 110 && b < 110,
   blue: (r: number, g: number, b: number) => b > 140 && r < 90 && g < 150,
+  green: (r: number, g: number, b: number) => g > 180 && r < 90 && b < 110,
 };
 
 /** Stroke-coloured pixels in a rectangle of the viewport. */
@@ -211,24 +264,35 @@ export async function clickToolbar(page: Page, label: string) {
  * whether a pane clips it.
  */
 export async function annotations(page: Page): Promise<(Box & { visible: boolean; clipped: boolean })[]> {
-  const { cdp, found: canvases } = await findNodes(
-    page,
-    (node) => node.nodeName === "CANVAS" && Boolean(node.attributes?.includes("data-unit")),
-  );
-  const boxes = [];
-  for (const node of canvases) {
-    const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";
-    const clipped = style.includes("inset(");
-    try {
-      const { model } = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId });
-      const [x1, y1, x2, , , y3] = model.border;
-      boxes.push({ left: x1, top: y1, right: x2, bottom: y3, visible: true, clipped });
-    } catch {
-      // A hidden canvas has no box.
-      boxes.push({ left: 0, top: 0, right: 0, bottom: 0, visible: false, clipped });
+  // The layer replaces its canvases when it redraws, which can happen between
+  // finding them and measuring them. Then the whole read starts over.
+  for (let attempt = 0; ; attempt++) {
+    const { cdp, found: canvases } = await findNodes(
+      page,
+      (node) => node.nodeName === "CANVAS" && Boolean(node.attributes?.includes("data-unit")),
+    );
+    const boxes = [];
+    let stale = false;
+    for (const node of canvases) {
+      const style = node.attributes![node.attributes!.indexOf("style") + 1] ?? "";
+      const clipped = style.includes("inset(");
+      try {
+        const { model } = await cdp.send("DOM.getBoxModel", { nodeId: node.nodeId });
+        const [x1, y1, x2, , , y3] = model.border;
+        boxes.push({ left: x1, top: y1, right: x2, bottom: y3, visible: true, clipped });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("Could not find node") && attempt < 5) {
+          stale = true;
+          break;
+        }
+        // A hidden canvas has no box.
+        if (!message.includes("Could not compute box model")) throw error;
+        boxes.push({ left: 0, top: 0, right: 0, bottom: 0, visible: false, clipped });
+      }
     }
+    if (!stale) return boxes;
   }
-  return boxes;
 }
 
 export const annotationCount = async (page: Page) => (await annotations(page)).length;
