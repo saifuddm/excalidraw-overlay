@@ -94,8 +94,26 @@ export const STROKE_COLORS = [
   { name: "White", value: "#ffffff" },
 ];
 
+/**
+ * Where someone's pointer is: its document position, and the page element
+ * under it, so another window of another width points at the same content.
+ * The anchor is null over the bare page.
+ */
+export interface Cursor {
+  x: number;
+  y: number;
+  anchor: Anchor | null;
+}
+
 export type ToEditor =
   | { type: "page" }
+  // The room panel's end of a channel to the editor. The content script
+  // passes it on and keeps no end, so it never sees what goes over it.
+  | { type: "panel"; port: MessagePort }
+  // The user's pointer on the page, anchored, or null once it leaves.
+  | { type: "cursor"; cursor: Cursor | null }
+  // Where other people's cursors are in this window, by peer, from "cursors".
+  | { type: "cursorPositions"; positions: Record<string, Point> }
   | { type: "tool"; tool: Tool }
   // Also recolors the selection.
   | { type: "color"; color: string }
@@ -117,6 +135,17 @@ export type ToPage =
   // The page got its first annotation from another tab or its room, so a
   // tab with the overlay off shows it.
   | { type: "show" }
+  // Sharing stopped, and the room panel says why: open the toolbar.
+  | { type: "notice" }
+  // Whether the page is in a room, so the content script anchors the user's
+  // pointer for the room. It never learns which room.
+  | { type: "room"; shared: boolean }
+  // The user pressed on the canvas, which closes the room panel's popover.
+  | { type: "press" }
+  // The user's pointer in Annotate mode, in document coordinates, to anchor.
+  | { type: "pointer"; point: Point | null }
+  // Other people's cursors, by peer, to place in this window's layout.
+  | { type: "cursors"; cursors: Record<string, Cursor> }
   | { type: "anchors"; anchors: Record<string, Anchor | null> }
   | { type: "anchorRequest"; units: UnitBounds[] }
   | { type: "render"; units: RenderedUnit[] }
@@ -128,3 +157,71 @@ export type ToPage =
 export const CONNECT_MESSAGE = "doodlepin:connect";
 
 export const EDITOR_PATH = "src/editor/editor.html";
+
+// The room panel: the toolbar's people and Share button, and its popover.
+// It's an extension page in an iframe, like the editor, because it shows the
+// share link and people's names, which the page must never read.
+export const PANEL_PATH = "src/panel/panel.html";
+export const PANEL_CONNECT_MESSAGE = "doodlepin:panel";
+
+// Asks before joining a room from a share link. It isn't web-accessible, so
+// no page can frame it or open it.
+export const JOIN_PATH = "src/join/join.html";
+
+/** How the room is doing, as the panel shows it. */
+export type RoomStatus =
+  | "connecting"
+  | "live"
+  // Too many people are in it; the editor keeps trying.
+  | "full"
+  // These stop sharing.
+  | "tooBig"
+  | "gone"
+  | "outdated"
+  | "broken"
+  // Sharing on would publish a drawing without its image, or one others
+  // can't build on.
+  | "imageNotShared"
+  | "imageMissing";
+
+export interface Person {
+  id: string;
+  name: string;
+  color: string;
+  me: boolean;
+}
+
+export interface PanelState {
+  // The editor has loaded the page, so the panel can share it.
+  ready: boolean;
+  name: string | null;
+  // Set while the page is in a room.
+  link: string | null;
+  status: RoomStatus | null;
+  // This browser first, then everyone else in the room, once each.
+  people: Person[];
+}
+
+export type ToPanel =
+  | { type: "state"; state: PanelState }
+  | { type: "joined"; name: string; color: string }
+  | { type: "failed"; message: string }
+  // Sharing stopped; show why.
+  | { type: "notice" };
+
+export type FromPanel =
+  // Shares the page, first setting the user's name when given.
+  | { type: "share"; name?: string }
+  | { type: "leave" };
+
+/** What the panel tells the content script, which sizes its frame. */
+export interface PanelSize {
+  // The part in the toolbar's row.
+  barWidth: number;
+  // The whole frame, which grows below the toolbar while the popover is open.
+  width: number;
+  height: number;
+}
+
+/** Which side of the toolbar slot the popover lines up with. */
+export type PanelAlign = "left" | "right";

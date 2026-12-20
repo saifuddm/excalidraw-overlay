@@ -111,7 +111,8 @@ export async function shareIn(page: Page, room: string) {
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const tx = open.result.transaction("rooms", "readwrite");
-          tx.objectStore("rooms").put({ url, room });
+          // The key only goes in share links for now.
+          tx.objectStore("rooms").put({ url, room, key: "k".repeat(43) });
           tx.oncomplete = () => {
             open.result.close();
             resolve();
@@ -123,6 +124,39 @@ export async function shareIn(page: Page, room: string) {
   );
   await page.reload();
   await overlayReady(page);
+}
+
+/** The page's entry in the extension's rooms store, read from the service worker. */
+export async function roomEntry(context: BrowserContext, url: string) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  return worker.evaluate(
+    (url) =>
+      new Promise<{ room: string; key: string } | null>((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const request = open.result.transaction("rooms").objectStore("rooms").get(url);
+          request.onsuccess = () => {
+            open.result.close();
+            resolve(request.result ? { room: request.result.room, key: request.result.key } : null);
+          };
+        };
+      }),
+    url,
+  );
+}
+
+/** The toolbar's room panel frame, once it's connected and shows its Share button. */
+export async function panelFrame(page: Page): Promise<Frame> {
+  for (let i = 0; i < 100; i++) {
+    const frame = page.frames().find((f) => f.url().includes("src/panel/panel.html"));
+    if (frame) {
+      await frame.waitForSelector("button.share:not([disabled])", { timeout: 15_000 });
+      return frame;
+    }
+    await sleep(100);
+  }
+  throw new Error("room panel never loaded");
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

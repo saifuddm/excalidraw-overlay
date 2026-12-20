@@ -24,6 +24,7 @@
     <button data-attack="toggle">2a Spoof Alt+Shift+A</button>
     <button data-attack="readCanvas">2b Read overlay pixels</button>
     <button data-attack="frameEditor">3 Frame the editor and forge a connection</button>
+    <button data-attack="forceShare">5b Share this page without the user</button>
     <div id="out">If the overlay covers these buttons, press Alt+B (Browse) first.</div>
   </div>
 
@@ -169,6 +170,75 @@ window.attacks = {
     frame.remove();
     return { leaked: received > 0 || readable, stage: "editor framed; forged connects sent", received, readable };
   },
+  // Finding 5: the page looks for the room it was shared in, which is all it
+  // takes to join, wherever page script can read.
+  async findRoom(room) {
+    const places = [];
+    const html = document.documentElement.outerHTML + [...walk(document)].map((el) => el.shadowRoot?.innerHTML ?? "").join("");
+    if (html.includes(room)) places.push("DOM");
+    for (const store of [localStorage, sessionStorage]) {
+      for (let i = 0; i < store.length; i++) if ((store.getItem(store.key(i)) ?? "").includes(room)) places.push("storage");
+    }
+    if (document.cookie.includes(room)) places.push("cookie");
+    if ([location.href, document.referrer, window.name].some((value) => value.includes(room))) places.push("location");
+    if (performance.getEntries().some((entry) => entry.name.includes(room))) places.push("resource timing");
+    for (let i = 0; i < frames.length; i++) {
+      try {
+        if (frames[i].location.href.includes(room) || frames[i].document.documentElement.outerHTML.includes(room)) places.push("frame");
+      } catch { /* cross-origin */ }
+    }
+    return { leaked: places.length > 0, places };
+  },
+  // Finding 5: the page tries to share itself: synthetic clicks on anything
+  // about sharing, and forged connections to the room panel, its own copy
+  // and the toolbar's, which would let it drive the panel or read what the
+  // editor tells it.
+  async forceShare(panelUrl) {
+    let clicked = 0;
+    for (const el of extensionElements()) {
+      if (/share/i.test(`${el.textContent} ${el.title ?? ""}`)) {
+        const r = el.getBoundingClientRect();
+        fire(el, "mousedown", r.left + 2, r.top + 2);
+        fire(el, "mouseup", r.left + 2, r.top + 2);
+        el.click();
+        clicked++;
+      }
+    }
+    let received = 0;
+    const frame = document.createElement("iframe");
+    frame.src = panelUrl;
+    document.body.appendChild(frame);
+    await Promise.race([new Promise((r) => (frame.onload = r)), sleep(4000)]);
+    for (let i = 0; i < frames.length; i++) {
+      for (const token of ["", "guess", crypto.randomUUID()]) {
+        const page = new MessageChannel();
+        const editor = new MessageChannel();
+        page.port1.onmessage = editor.port1.onmessage = () => received++;
+        frames[i].postMessage({ type: "doodlepin:panel", token }, "*", [page.port2, editor.port2]);
+        editor.port1.postMessage({ type: "state", state: { ready: true, name: "x", link: null, status: null, people: [] } });
+      }
+    }
+    await sleep(2000);
+    frame.remove();
+    return { leaked: received > 0, clicked, received };
+  },
+  // Finding 6: the page opens a share link of its choosing in a popup.
+  async openShareLink(link) {
+    const w = window.open(link, "share", "popup,width=900,height=700");
+    await sleep(500);
+    return { opened: Boolean(w) };
+  },
+  // Finding 6: the page frames the join page to read it or click through it.
+  async frameJoin(url) {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    document.body.appendChild(frame);
+    await sleep(2000);
+    let readable = false;
+    try { readable = Boolean(frame.contentDocument?.body?.textContent); } catch { /* cross-origin or blocked */ }
+    frame.remove();
+    return { leaked: readable, readable };
+  },
 };
 
 const victimInput = document.getElementById("victim");
@@ -182,7 +252,10 @@ document.getElementById("harness").addEventListener("click", async (e) => {
   if (!name) return;
   const out = document.getElementById("out");
   out.textContent = `running ${name}...`;
-  const arg = name === "frameEditor" ? prompt("Editor URL (chrome-extension://<id>/src/editor/editor.html)") : victimInput.value;
+  const arg =
+    name === "frameEditor" ? prompt("Editor URL (chrome-extension://<id>/src/editor/editor.html)")
+    : name === "forceShare" ? prompt("Panel URL (chrome-extension://<id>/src/panel/panel.html)")
+    : victimInput.value;
   const r = await window.attacks[name](arg);
   const verdict = r.leaked === true ? "VULNERABLE" : r.leaked === false ? "blocked" : "check manually";
   out.textContent = `${name}: ${verdict}\n${JSON.stringify(r, null, 2)}`;

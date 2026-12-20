@@ -1,12 +1,16 @@
 // Security regression run for the overlay: capture scoping, spoofed input,
-// reading drawings, the editor handshake, and per-site storage.
+// reading drawings, the editor handshake, per-site storage, and sharing.
 // Loads the built extension in Chrome, does the victim's steps with real
 // (trusted) input, then runs each attack from tests/security/pages/attacker.html
 // on another origin. Prints PASS/FAIL per check; exits 1 unless all pass.
 //
-//   npx vite build --outDir /tmp/build --emptyOutDir
+//   VITE_DOODLEPIN_SERVER=http://127.0.0.1:8790 npx vite build --outDir /tmp/build --emptyOutDir
 //   npm i --no-save puppeteer-core
 //   EXT_DIR=/tmp/build CHROME_PATH=/path/to/chrome node tests/security/run.mjs
+//
+// The sharing checks need the room server the build points at (ROOM_SERVER,
+// as in `npm run test:e2e`). This starts a stand-in there that creates rooms
+// and serves their share pages, or uses `wrangler dev` if it's running.
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
 import http from "node:http";
@@ -19,6 +23,7 @@ const PAGES = new URL("./pages/", import.meta.url).pathname;
 // Two hostnames on one port are two origins.
 const VICTIM = `http://127.0.0.1:${PORT}/victim.html`;
 const ATTACKER = `http://localhost:${PORT}/attacker.html`;
+const ROOM_SERVER = new URL(process.env.ROOM_SERVER ?? "http://127.0.0.1:8790");
 
 if (!CHROME_PATH) throw new Error("Set CHROME_PATH to a Chrome or Chromium binary.");
 if (!fs.existsSync(path.join(EXT_DIR, "manifest.json"))) throw new Error(`No built extension in ${EXT_DIR}; set EXT_DIR.`);
@@ -36,6 +41,32 @@ await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
 // localhost may resolve to ::1 first; listen there too when available.
 const server6 = http.createServer(server.listeners("request")[0]);
 await new Promise((r) => server6.listen(PORT, "::1", r).on("error", r));
+
+// A stand-in room server: it creates rooms, counts how many, and serves a
+// share page for any room. It refuses sockets, so editors keep retrying.
+const roomServer = { created: 0, running: false };
+const rooms = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, "http://x");
+  if (pathname === "/api/rooms" && req.method === "POST") {
+    roomServer.created++;
+    const room = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+    res.writeHead(201, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    return res.end(JSON.stringify({ room }));
+  }
+  if (/^\/r\/[A-Za-z0-9_-]{22}$/.test(pathname)) {
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    });
+    return res.end("<!doctype html><title>Doodlepin</title><h1>Someone shared drawings with you</h1>");
+  }
+  res.writeHead(404).end();
+});
+rooms.on("upgrade", (req, socket) => socket.destroy());
+await new Promise((r) => {
+  rooms.on("error", () => r()); // wrangler dev already serves it
+  rooms.listen(Number(ROOM_SERVER.port), ROOM_SERVER.hostname, () => r((roomServer.running = true)));
+});
 
 async function launch() {
   const browser = await puppeteer.launch({
@@ -184,6 +215,47 @@ async function seedVictim(ctx) {
 
 class SetupError extends Error {}
 
+// Rooms the extension's database knows, by page key.
+const storedRooms = (ctx) =>
+  ctx.extPage.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("doodlepin-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains("rooms")) return resolve([]);
+          const request = db.transaction("rooms").objectStore("rooms").getAll();
+          request.onsuccess = () => resolve(request.result);
+        };
+      }),
+  );
+
+// The toolbar's room panel, an extension frame.
+async function panelFrame(page) {
+  const frame = await waitFor(() => page.frames().find((f) => f.url().includes("/src/panel/panel.html")), 10000);
+  if (!frame) throw new SetupError("the room panel never loaded");
+  await frame.waitForSelector("button.share:not([disabled])", { timeout: 15000 });
+  return frame;
+}
+
+// The user shares the page with real clicks, naming themselves, and the
+// room it went to.
+async function shareWithClicks(ctx, page) {
+  const panel = await panelFrame(page);
+  await panel.click("button.share");
+  await sleep(700); // Chrome drops clicks on a frame that just resized
+  await panel.type("input", "Victim");
+  await panel.click("button.primary");
+  const room = await waitFor(async () => (await storedRooms(ctx))[0]?.room, 5000);
+  if (!room) throw new SetupError("sharing didn't create a room");
+  return room;
+}
+
+// A share link for a room, naming a site.
+const shareLink = (origin, site) =>
+  `${origin}/r/${"Q".repeat(22)}#v=1&k=${"k".repeat(43)}&u=${encodeURIComponent(site)}`;
+
 const checks = [
   ["1a", "A page can't screenshot another window (popup)", async (ctx) => {
     const page = await openPage(ctx, ATTACKER);
@@ -237,6 +309,59 @@ const checks = [
     const after = await storedImages(ctx);
     return { pass: shown === 0 && after >= before, detail: `${shown} victim pixels shown; stored records ${before} -> ${after}` };
   }],
+  ["5a", "A page can't read the room it's shared in", async (ctx) => {
+    const page = await openPage(ctx, ATTACKER);
+    await openOverlay(ctx, page);
+    const room = await shareWithClicks(ctx, page);
+    await sleep(1500);
+    const r = await page.evaluate((room) => window.attacks.findRoom(room), room);
+    // The content script's own DOM, closed shadow root included, which the
+    // page shares: the debugging protocol sees into it.
+    const cdp = await page.createCDPSession();
+    const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+    const inOverlay = JSON.stringify(root).includes(room);
+    return {
+      pass: !r.leaked && !inOverlay,
+      detail: `page found it in: ${r.places.join(", ") || "nothing"}; in the overlay's DOM: ${inOverlay}`,
+    };
+  }],
+  ["5b", "A page can't share itself or drive the room panel", async (ctx) => {
+    const page = await openPage(ctx, ATTACKER);
+    await openOverlay(ctx, page);
+    await panelFrame(page);
+    const before = roomServer.created;
+    const r = await page.evaluate(
+      (url) => window.attacks.forceShare(url),
+      `chrome-extension://${ctx.extId}/src/panel/panel.html`,
+    );
+    const stored = await storedRooms(ctx);
+    const created = roomServer.created - before;
+    return {
+      pass: !r.leaked && stored.length === 0 && created === 0,
+      detail: `${r.clicked} elements clicked, ${r.received} panel replies, ${created} rooms created, ${stored.length} stored`,
+    };
+  }],
+  ["6", "A page can't make the user join a room", async (ctx) => {
+    const page = await openPage(ctx, ATTACKER);
+    // A real share link for the victim site, opened by the page: the join
+    // page asks, and nothing joins without the user's click.
+    const opened = await page.evaluate((link) => window.attacks.openShareLink(link), shareLink(ROOM_SERVER.origin, VICTIM));
+    const asked = Boolean(await waitFor(async () => (await ctx.browser.pages()).find((p) => p.url().includes("/src/join/join.html")), 5000));
+    // The join page itself, framed, and a look-alike link on the page's own origin.
+    const framed = await page.evaluate(
+      (url) => window.attacks.frameJoin(url),
+      `chrome-extension://${ctx.extId}/src/join/join.html#${encodeURIComponent(shareLink(ROOM_SERVER.origin, ATTACKER))}`,
+    );
+    const lookalike = await openPage(ctx, shareLink(new URL(ATTACKER).origin, ATTACKER));
+    await sleep(1500);
+    const followed = lookalike.url().includes("/src/join/join.html");
+    await sleep(1500);
+    const stored = await storedRooms(ctx);
+    return {
+      pass: roomServer.running ? asked && opened.opened && !framed.leaked && !followed && stored.length === 0 : !framed.leaked && !followed && stored.length === 0,
+      detail: `join page asked: ${asked}; framed join page readable: ${framed.readable}; look-alike opened it: ${followed}; rooms stored: ${stored.length}`,
+    };
+  }],
 ];
 
 const only = process.argv.slice(2);
@@ -258,4 +383,5 @@ for (const [id, title, run] of checks) {
 }
 server.close();
 server6.close();
+rooms.close();
 process.exit(results.every((r) => r.verdict === "PASS") ? 0 : 1);

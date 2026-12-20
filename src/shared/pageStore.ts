@@ -90,12 +90,51 @@ export async function mayHaveAnnotations(url: string): Promise<boolean> {
   });
 }
 
+/** A shared page's room and the key from its link, which phase 5 encrypts with. */
+export interface RoomRecord {
+  room: string;
+  key: string;
+}
+
 /** The room a page is shared in, if any. */
-export async function roomOf(url: string): Promise<string | null> {
+export async function roomOf(url: string): Promise<RoomRecord | null> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const request = db.transaction(ROOMS).objectStore(ROOMS).get(url);
-    request.onsuccess = () => resolve((request.result as { room: string } | undefined)?.room ?? null);
+    request.onsuccess = () => {
+      const record = request.result as Partial<RoomRecord> | undefined;
+      resolve(typeof record?.room === "string" ? { room: record.room, key: record.key ?? "" } : null);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Puts a page in a room, in place of any other. */
+export async function setRoom(url: string, record: RoomRecord): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(ROOMS, "readwrite");
+  tx.objectStore(ROOMS).put({ url, room: record.room, key: record.key });
+  await done(tx);
+}
+
+/** Takes a page out of a room, unless another tab has since moved it to another. */
+export async function leaveRoom(url: string, room: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(ROOMS, "readwrite");
+  const store = tx.objectStore(ROOMS);
+  const request = store.get(url);
+  request.onsuccess = () => {
+    if ((request.result as RoomRecord | undefined)?.room === room) store.delete(url);
+  };
+  await done(tx);
+}
+
+/** A page's stored updates, unfolded, to read without changing anything. */
+export async function storedUpdates(url: string): Promise<Uint8Array[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(UPDATES).objectStore(UPDATES).getAll(keysOf(url));
+    request.onsuccess = () => resolve((request.result as { update: Uint8Array }[]).map((entry) => entry.update));
     request.onerror = () => reject(request.error);
   });
 }

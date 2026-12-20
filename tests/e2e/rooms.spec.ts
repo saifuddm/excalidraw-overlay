@@ -13,6 +13,7 @@ import {
   inkPixels,
   openOverlay,
   overlayReady,
+  panelFrame,
   rectOf,
   ROOM_SERVER,
   shareIn,
@@ -282,8 +283,11 @@ test("a page too big to share stops sharing, and sends nothing after", async ({ 
   );
   await shareIn(alice, room);
 
-  const editor = await openOverlay(alice);
-  await expect(editor.locator(".Toast"), "says it stopped").toContainText("too big to share");
+  // The notice opens the toolbar, whose room panel says why it stopped.
+  const panel = await panelFrame(alice);
+  await expect(panel.locator(".popover"), "says it stopped").toContainText("too big to share");
+  await alice.mouse.click(5, 700);
+  await switchMode(alice, "annotate");
   const target = await rectOf(alice, "#target");
   await drawRect(alice, target.left + 30, target.top + 25, target.right - 30, target.bottom - 25);
   await sleep(1500);

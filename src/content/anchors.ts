@@ -230,6 +230,13 @@ export function referencePoint({ element, char }: Target): Point | null {
   return rects.length > 0 ? { x: rects[0].left, y: rects[0].top } : null;
 }
 
+/** What an anchor names in its element, or null when the element's text is shorter than its offset. */
+export function targetIn(element: Element, anchor: Anchor, shownOnly = false): Target | null {
+  if (anchor.offset === undefined) return { element, char: null, shownOnly };
+  const char = charAt(element, anchor.offset);
+  return char && { element, char, shownOnly };
+}
+
 /** Whether two anchors find the same target, whatever their offsets from it. */
 export const findsSame = (a: Anchor | null, b: Anchor | null) =>
   a === b ||
@@ -355,14 +362,8 @@ export function resolveAnchors(anchors: Record<string, Anchor>) {
       for (const key of keys) {
         const anchor = anchors[key];
         const picked = pick(matches.get(quote) ?? [], anchor, context);
-        if (!picked) continue;
-        if (anchor.offset === undefined) {
-          found[key] = { ...picked, char: null };
-        } else {
-          // A shorter text than the anchor's has lost the character.
-          const char = charAt(picked.element, anchor.offset);
-          found[key] = char && { ...picked, char };
-        }
+        // A shorter text than the anchor's has lost the character.
+        if (picked) found[key] = targetIn(picked.element, anchor, picked.shownOnly);
       }
     }
   }

@@ -31,7 +31,7 @@
 | **Keep browsing** | Browse mode gives you the page back to click, select and scroll, with your drawings still on top. |
 | **Clip any region** | Drag a rectangle and the screenshot lands in your canvas, ready to mark up. |
 | **Saved per page** | Each page keeps its own drawings, saved as you go and shown again when you come back. |
-| **Private by default** | Everything stays in your browser. No account, no server, no tracking. |
+| **Private by default** | Everything stays in your browser until you press Share. No account, no tracking. |
 
 ## Install
 
@@ -133,8 +133,10 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), [`@excalidraw/ex
 | --- | --- |
 | `src/content/` | The content script: toolbar, modes, capture, anchoring drawings to page elements, the Browse layer, and the bridge to the editor. It doesn't load Excalidraw |
 | `src/editor/` | The editor: a transparent extension iframe that hosts Excalidraw, pinned to page scroll. It keeps each page's drawings in a [Yjs](https://yjs.dev) document, autosaves it, and syncs it with other tabs on the page and, for a shared page, its room |
-| `src/shared/` | The message protocol and per-page storage |
-| `src/background/service-worker.ts` | Tab capture, the editor's connection token and room, and whether a page has drawings |
+| `src/panel/` | The room panel: the toolbar's people and Share button, and the share popover, in an extension iframe the page can't read |
+| `src/join/` | The page that asks before joining a room from a share link |
+| `src/shared/` | The message protocol, per-page storage, share links and the user's display name |
+| `src/background/service-worker.ts` | Tab capture, the editor's connection token and room, whether a page has drawings, and opening the join page for share links |
 | `src/popup/` | The toolbar popup |
 | `src/options/guide.html` | The usage guide |
 | `server/` | The room server for shared drawings, a Cloudflare Worker with its own package; see [`server/README.md`](server/README.md) |

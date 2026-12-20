@@ -34,7 +34,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["src/editor/editor.html"],
+      "resources": ["src/editor/editor.html", "src/panel/panel.html"],
       "matches": ["<all_urls>"]
     }
   ],
