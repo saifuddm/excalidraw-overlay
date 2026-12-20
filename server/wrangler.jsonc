@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "doodlepin",
+  "compatibility_date": "2026-12-15",
+  "main": "./src/index.ts",
+  "workers_dev": false,
+  // Preview URLs don't work for Workers that define Durable Objects.
+  "preview_urls": false,
+  "upload_source_maps": true,
+  // Request URLs hold room IDs, which let anyone join a room, so Workers Logs
+  // keeps only what the code logs: no invocation logs or traces.
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  // The first deploy creates this hostname's DNS record and certificate.
+  "routes": [{ "pattern": "doodlepin.1001058991.ca", "custom_domain": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "doodlepin-images" }],
+  "ratelimits": [
+    {
+      // Room creation and image uploads, per IP address and Cloudflare
+      // location. The ID only has to be unique within the account.
+      "name": "WRITE_LIMITER",
+      "namespace_id": "7001",
+      "simple": { "limit": 60, "period": 60 }
+    }
+  ]
+}

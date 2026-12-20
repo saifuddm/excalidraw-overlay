@@ -137,6 +137,7 @@ Built with React, TypeScript, Vite, [CRXJS](https://crxjs.dev), [`@excalidraw/ex
 | `src/background/service-worker.ts` | Tab capture, the editor's connection token, and whether a page has drawings |
 | `src/popup/` | The toolbar popup |
 | `src/options/guide.html` | The usage guide |
+| `server/` | The room server for shared drawings, a Cloudflare Worker with its own package; see [`server/README.md`](server/README.md) |
 | `docs/media/` | Screenshots, demo video, banner and icon |
 
 </details>
