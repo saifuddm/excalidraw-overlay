@@ -85,7 +85,7 @@ test("closing a stale tab keeps newer drawings from another tab", async ({ conte
   const saved = await worker.evaluate(
     (url) =>
       new Promise<number | undefined>((resolve, reject) => {
-        const open = indexedDB.open("doodlepin-pages");
+        const open = indexedDB.open("doodlepin-v1");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const get = open.result.transaction("pages").objectStore("pages").get(url);

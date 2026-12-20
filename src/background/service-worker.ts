@@ -120,12 +120,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-// Version 0.1.0 kept one scene for every page, saved with a Save button.
-// It belongs to no page, so it can't move into per-page storage; drop it.
-// Removing what isn't there does nothing, so this runs on every install event.
+// 1.0 starts storage over in doodlepin-v1 and converts nothing from 0.x, so
+// drop 0.x's database. Deleting one that isn't there does nothing, so this
+// runs on every install event.
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.remove("excalidraw-annotate-scene");
-  indexedDB.deleteDatabase("excalidraw-annotate");
+  indexedDB.deleteDatabase("doodlepin-pages");
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

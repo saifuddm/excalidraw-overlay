@@ -3,7 +3,7 @@ import type { Anchor } from "./protocol";
 
 // The editor iframe and the service worker run on the extension origin, so
 // they share this database and pages can't open it.
-const DB_NAME = "doodlepin-pages";
+const DB_NAME = "doodlepin-v1";
 const PAGES = "pages";
 // Images live apart from the scene, so an autosave writes only new ones.
 const FILES = "files";
@@ -35,11 +35,9 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       const db = request.result;
-      // Version 1 kept images inside the scene; start over.
-      for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
       db.createObjectStore(PAGES, { keyPath: "url" });
       db.createObjectStore(FILES, { keyPath: ["url", "id"] });
     };
