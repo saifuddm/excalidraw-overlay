@@ -1,0 +1,4 @@
+.wrangler
+.dev.vars*
+# Written by `npm run types` from wrangler.jsonc.
+worker-configuration.d.ts

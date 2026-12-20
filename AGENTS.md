@@ -15,7 +15,8 @@ This project is Doodlepin (formerly Excalidraw Annotate), a working Excalidraw o
 - One manifest, `src/manifest.json`, serves both browsers. `vite.config.ts` takes the version from `package.json` and keeps `browser_specific_settings` only in the Firefox build. Keep both `service_worker` and `scripts` under `background`: crxjs's Firefox target reads `scripts[0]` and crashes without it.
 - TypeScript is pinned to 6.x because typescript-eslint doesn't support TypeScript 7 yet (its peer range is `<6.1.0`).
 - `.github/workflows/release.yml` publishes the GitHub Release; the tag must match `package.json`'s version. It calls `ci.yml` (`workflow_call`) first and publishes only if CI passes, so put new checks in CI, not Release.
-- `.github/workflows/ci.yml` builds and lints on every push to `main` and every pull request, and its `test` job runs `npm run test:e2e` and `tests/security/run.mjs` against Playwright's Chromium.
+- `.github/workflows/ci.yml` builds and lints on every push to `main` and every pull request, and its `test` job runs `npm run test:e2e` and `tests/security/run.mjs` against Playwright's Chromium. Its `server` job typechecks and tests `server/`.
+- `server/` is the room server for shared drawings, a Cloudflare Worker in its own npm package; follow `server/AGENTS.md` there. Don't deploy it or create Cloudflare resources without Murtaza's approval.
 
 ## Testing in a browser:
 - `npm run test:e2e` runs `tests/e2e` with Playwright against `release/chrome` (or `EXT_DIR`). Extensions load only with `channel: "chromium"`, not Playwright's default headless shell. `tests/sites` loads live sites, so it's a separate project that CI doesn't run.
