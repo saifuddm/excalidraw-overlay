@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { PANEL_PATH, type PanelAlign, type PanelSize } from "../../shared/protocol";
+import { PANEL_PATH, type PanelPlace, type PanelSize } from "../../shared/protocol";
 
 const MAX_WIDTH = 400;
 const MAX_HEIGHT = 600;
+// Room kept between the popover and the window's edge.
+const EDGE = 8;
 
 interface RoomPanelProps {
   connect: (frame: HTMLIFrameElement, onMessage: (data: unknown) => void) => Promise<MessagePort> | undefined;
@@ -16,25 +18,35 @@ const isSize = (value: unknown): value is PanelSize => {
 /**
  * The toolbar's slot for the room panel, an extension frame that shows the
  * share link and people's names, which this script never sees. The frame
- * fills the slot, and grows past the toolbar while its popover is open.
+ * fills the slot, and grows past the toolbar while its popover is open:
+ * toward the middle of the window, and up when there's more room above.
  */
 export default function RoomPanel({ connect }: RoomPanelProps) {
   const [size, setSize] = useState<PanelSize>({ barWidth: 0, width: 0, height: 0 });
-  const [align, setAlign] = useState<PanelAlign>("right");
+  const [place, setPlace] = useState<PanelPlace>({ side: "right", up: false, maxHeight: MAX_HEIGHT });
   // Replaces the frame after the page navigates it.
   const [generation, setGeneration] = useState(0);
   const slotRef = useRef<HTMLSpanElement>(null);
   const portRef = useRef<MessagePort | null>(null);
   const loadsRef = useRef(0);
 
-  // The popover opens toward the middle of the window.
   useLayoutEffect(() => {
     const update = () => {
       const slot = slotRef.current?.getBoundingClientRect();
       if (!slot) return;
-      const side: PanelAlign = slot.left + slot.width / 2 > document.documentElement.clientWidth / 2 ? "right" : "left";
-      setAlign(side);
-      portRef.current?.postMessage({ type: "align", side });
+      const { clientWidth, clientHeight } = document.documentElement;
+      const below = clientHeight - slot.top;
+      const above = slot.bottom;
+      const up = above > below;
+      const next: PanelPlace = {
+        side: slot.left + slot.width / 2 > clientWidth / 2 ? "right" : "left",
+        up,
+        maxHeight: Math.max(0, Math.min(MAX_HEIGHT, (up ? above : below) - EDGE)),
+      };
+      setPlace((last) =>
+        last.side === next.side && last.up === next.up && last.maxHeight === next.maxHeight ? last : next,
+      );
+      portRef.current?.postMessage({ type: "place", ...next });
     };
     update();
     window.addEventListener("resize", update);
@@ -50,10 +62,10 @@ export default function RoomPanel({ connect }: RoomPanelProps) {
         allow="clipboard-write"
         style={{
           position: "absolute",
-          top: 0,
-          [align]: 0,
+          [place.up ? "bottom" : "top"]: 0,
+          [place.side]: 0,
           width: size.width,
-          height: size.height,
+          height: Math.min(size.height, place.maxHeight),
           border: 0,
           background: "transparent",
           // Must match the panel document's, or Chrome paints the frame opaque.
@@ -73,12 +85,12 @@ export default function RoomPanel({ connect }: RoomPanelProps) {
               setSize({
                 barWidth: Math.min(data.barWidth, MAX_WIDTH),
                 width: Math.min(data.width, MAX_WIDTH),
-                height: Math.min(data.height, MAX_HEIGHT),
+                height: data.height,
               });
             }
           })?.then((port) => {
             portRef.current = port;
-            port.postMessage({ type: "align", side: align });
+            port.postMessage({ type: "place", ...place });
           });
         }}
       />

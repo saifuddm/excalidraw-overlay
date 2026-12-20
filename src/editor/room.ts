@@ -420,7 +420,9 @@ export function joinRoom(room: string, doc: Y.Doc, hooks: RoomHooks) {
       const bytes = encoder.encode(JSON.stringify(value));
       if (bytes.byteLength > LIMITS.presenceBytes) return;
       presence = bytes;
-      sendPresence();
+      // Alone, a moving cursor would only wake the room; the next Join gets
+      // the latest presence.
+      if (peers.size > 0 || fresh.size > 0) sendPresence();
     },
     close,
   };

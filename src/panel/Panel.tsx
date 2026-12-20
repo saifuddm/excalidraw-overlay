@@ -5,7 +5,8 @@ import { cleanName, NAME_LENGTH } from "../shared/profile";
 import {
   PANEL_CONNECT_MESSAGE,
   type FromPanel,
-  type PanelAlign,
+  type PanelKey,
+  type PanelPlace,
   type PanelSize,
   type PanelState,
   type RoomStatus,
@@ -44,9 +45,16 @@ const MAX_AVATARS = 4;
 const initial = (name: string) => [...name][0]?.toUpperCase() ?? "?";
 
 export default function Panel({ ports }: { ports: Ports }) {
-  const [state, setState] = useState<PanelState>({ ready: false, name: null, link: null, status: null, people: [] });
+  const [state, setState] = useState<PanelState>({
+    ready: false,
+    name: null,
+    link: null,
+    status: null,
+    notice: false,
+    people: [],
+  });
   const [open, setOpen] = useState(false);
-  const [align, setAlign] = useState<PanelAlign>("right");
+  const [place, setPlace] = useState<PanelPlace>({ side: "right", up: false, maxHeight: 600 });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [copied, setCopied] = useState(false);
@@ -75,6 +83,11 @@ export default function Panel({ ports }: { ports: Ports }) {
       switch (data.type) {
         case "state":
           setState(data.state);
+          // Sharing stopped: say why.
+          if (data.state.notice) {
+            setOpen(true);
+            ports.editor.postMessage({ type: "seen" } satisfies FromPanel);
+          }
           if (data.state.link) setCreating(false);
           if (data.state.link && copyNext.current) {
             copyNext.current = false;
@@ -91,13 +104,10 @@ export default function Panel({ ports }: { ports: Ports }) {
           setCreating(false);
           setFailure(data.message);
           return;
-        case "notice":
-          setOpen(true);
-          return;
       }
     };
-    const fromPage = ({ data }: MessageEvent<{ type: "align"; side: PanelAlign } | { type: "close" }>) => {
-      if (data?.type === "align") setAlign(data.side);
+    const fromPage = ({ data }: MessageEvent<({ type: "place" } & PanelPlace) | { type: "close" }>) => {
+      if (data?.type === "place") setPlace({ side: data.side, up: data.up, maxHeight: data.maxHeight });
       // The user pressed somewhere else.
       if (data?.type === "close") setOpen(false);
     };
@@ -105,14 +115,29 @@ export default function Panel({ ports }: { ports: Ports }) {
     ports.page.addEventListener("message", fromPage);
     ports.editor.start();
     ports.page.start();
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", escape);
     return () => {
       ports.editor.removeEventListener("message", fromEditor);
       ports.page.removeEventListener("message", fromPage);
-      window.removeEventListener("keydown", escape);
     };
   }, [ports]);
+
+  // Escape closes the popover. Other overlay keys, and Escape with the
+  // popover closed, go to the page's toolbar, as they do from the editor.
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (!event.isTrusted || !(event.altKey || event.key === "Escape")) return;
+      if (event.key === "Escape" && open) return setOpen(false);
+      const typing = document.activeElement instanceof HTMLInputElement;
+      if (event.altKey && /^Key[ABC]$/.test(event.code) && !typing) event.preventDefault();
+      const key: PanelKey = {
+        type: "key",
+        info: { code: event.code, key: event.key, altKey: event.altKey, shiftKey: event.shiftKey, typing },
+      };
+      ports.page.postMessage(key);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [ports, open]);
 
   // The content script sizes this frame to fit, and the toolbar's slot to the row.
   useLayoutEffect(() => {
@@ -142,6 +167,8 @@ export default function Panel({ ports }: { ports: Ports }) {
     send({ type: "share", name: withName });
   }
 
+  const stopped = state.status ? STOPPED[state.status] : undefined;
+
   function toggle() {
     if (open) {
       setOpen(false);
@@ -150,18 +177,18 @@ export default function Panel({ ports }: { ports: Ports }) {
     setOpen(true);
     setFailure(null);
     setCopied(false);
-    // With a name already, Share shares at once and copies the link.
-    if (!state.link && state.name && !creating) share();
+    // With a name already, Share shares at once and copies the link, unless
+    // sharing just stopped: then the popover says why first.
+    if (!state.link && state.name && !creating && !stopped) share();
   }
 
-  const stopped = state.status ? STOPPED[state.status] : undefined;
   const progress = state.link && state.status ? PROGRESS[state.status] : undefined;
   const others = state.people.filter((person) => !person.me);
   const shown = state.link ? state.people.slice(0, MAX_AVATARS) : [];
   const clean = cleanName(name);
 
   return (
-    <div ref={rootRef} id="panel" className={align}>
+    <div ref={rootRef} id="panel" className={`${place.side}${place.up ? " up" : ""}`}>
       <div ref={rowRef} className="row">
         {shown.length > 0 && (
           <div className="avatars" aria-label="People here">
@@ -199,7 +226,13 @@ export default function Panel({ ports }: { ports: Ports }) {
         </div>
       )}
       {open && (
-        <div className="popover" role="dialog" aria-label="Share this page">
+        <div
+          className="popover"
+          role="dialog"
+          aria-label="Share this page"
+          // The row, the gap and the margin take the rest.
+          style={{ maxHeight: Math.max(120, place.maxHeight - 50) }}
+        >
           <h2>Share this page</h2>
           {stopped && <p className="alert">{stopped}</p>}
           {state.link ? (
@@ -215,8 +248,8 @@ export default function Panel({ ports }: { ports: Ports }) {
                 <p className="note">With {others.map((person) => person.name).join(", ")}</p>
               )}
               <p className="note">
-                Anyone with the link can see the drawings on this page and add their own, live. They aren't
-                encrypted yet.
+                Anyone with the link can see the drawings on this page and add their own, live. While you
+                annotate, they also see where you point, including the text there. Nothing is encrypted yet.
               </p>
               <div className="buttons">
                 <button type="button" className="danger" onClick={() => send({ type: "leave" })}>
@@ -235,7 +268,8 @@ export default function Panel({ ports }: { ports: Ports }) {
               }}
             >
               <p className="note">
-                Anyone you give the link to can see the drawings on this page and add their own, live.
+                Anyone you give the link to can see the drawings on this page and add their own, live. While
+                you annotate, they also see where you point, including the text there.
               </p>
               {!state.name && (
                 <label>
@@ -272,6 +306,7 @@ const css = `
     user-select: none;
   }
   #panel { position: absolute; top: 0; width: max-content; display: flex; flex-direction: column; gap: 8px; }
+  #panel.up { top: auto; bottom: 0; flex-direction: column-reverse; }
   #panel.right { right: 0; align-items: flex-end; }
   #panel.left { left: 0; align-items: flex-start; }
   .row { display: flex; align-items: center; gap: 6px; height: 30px; }
@@ -292,9 +327,13 @@ const css = `
     box-sizing: border-box; background: rgba(15, 17, 21, 0.96); border: 1px solid rgba(148, 163, 184, 0.18);
     margin-bottom: 12px;
   }
+  .up .bubble, .up .popover { margin: 12px 0 0; }
   .bubble { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; }
   .bubble .avatar { margin: 0; box-shadow: none; }
-  .popover { width: 280px; padding: 12px; border-radius: 12px; display: grid; gap: 10px; user-select: text; }
+  .popover {
+    width: 280px; padding: 12px; border-radius: 12px; display: grid; gap: 10px; user-select: text;
+    overflow-y: auto; overscroll-behavior: contain;
+  }
   .popover h2 { margin: 0; font-size: 13px; font-weight: 600; }
   .popover p { margin: 0; }
   .popover form, .popover label { display: grid; gap: 8px; }

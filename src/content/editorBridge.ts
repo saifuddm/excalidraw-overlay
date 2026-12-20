@@ -7,6 +7,7 @@ import {
   type EditAction,
   type KeyInfo,
   type Mode,
+  type PanelKey,
   type Point,
   type Rect,
   type RenderedUnit,
@@ -177,7 +178,9 @@ export function createEditorBridge(
   const closePanel = () => panelPort?.postMessage({ type: "close" });
   window.addEventListener("pointerdown", (event) => event.isTrusted && closePanel(), true);
 
-  // Whether the page is in a room, so the user's pointer goes to it.
+  // Whether the page is in a room, so the user's pointer goes to it while
+  // they annotate. In Browse it stays here: it would send the room the text
+  // of whatever they read.
   let shared = false;
   // The pointer, in document coordinates, waiting to be anchored, and
   // whether there is one: anchoring reads the page, so it runs at most
@@ -193,6 +196,14 @@ export function createEditorBridge(
     pointer = point;
     pointerPending = true;
     if (!pointerTimer) pointerTimer = window.setTimeout(anchorPointer, CURSOR_MS);
+  }
+
+  /** Drops a pointer sample not yet sent, when the page, the room or the mode changes. */
+  function resetPointer() {
+    window.clearTimeout(pointerTimer);
+    pointerTimer = 0;
+    pointerPending = false;
+    pointer = null;
   }
 
   function anchorPointer() {
@@ -226,20 +237,6 @@ export function createEditorBridge(
     return point ? { x: point.x + window.scrollX + anchor.dx, y: point.y + window.scrollY + anchor.dy } : { x, y };
   }
 
-  // In Browse mode the page gets the pointer; in Annotate, the editor sends it.
-  window.addEventListener(
-    "pointermove",
-    (event) => {
-      if (event.isTrusted && mode === "browse") {
-        trackPointer({ x: event.clientX + window.scrollX, y: event.clientY + window.scrollY });
-      }
-    },
-    { capture: true, passive: true },
-  );
-  document.documentElement.addEventListener("pointerleave", (event) => {
-    if (event.isTrusted && mode === "browse") trackPointer(null);
-  });
-
   function showEditor() {
     const visible = ready && mode === "annotate";
     iframe.style.visibility = visible ? "visible" : "hidden";
@@ -264,7 +261,8 @@ export function createEditorBridge(
         return;
       case "room":
         shared = message.shared;
-        if (!shared) cursorTargets.clear();
+        resetPointer();
+        cursorTargets.clear();
         onRoom(shared);
         return;
       case "pointer":
@@ -350,6 +348,8 @@ export function createEditorBridge(
   window.setInterval(() => {
     if (pageKey(location.href) === href) return;
     href = pageKey(location.href);
+    resetPointer();
+    cursorTargets.clear();
     ready = false;
     showEditor();
     browseLayer.clear();
@@ -360,8 +360,8 @@ export function createEditorBridge(
 
   return {
     setMode(next: Mode) {
-      // The pointer leaves the room when the overlay turns off.
-      if (next === "off" && mode !== "off") trackPointer(null);
+      // The editor drops the user's cursor when they stop annotating.
+      if (next !== "annotate") resetPointer();
       mode = next;
       if (mode !== "browse") browseLayer.clear();
       if (mode === "off") {
@@ -399,7 +399,18 @@ export function createEditorBridge(
       await registered;
       const toEditor = new MessageChannel();
       const toPage = new MessageChannel();
-      toPage.port1.onmessage = (event) => onMessage(event.data);
+      toPage.port1.onmessage = ({ data }) => {
+        // Overlay keys pressed in the panel, which only the panel's own
+        // trusted keydown sends.
+        const key = (data as Partial<PanelKey> | null)?.type === "key" ? (data as PanelKey).info : null;
+        if (key) {
+          if (typeof key.code === "string" && typeof key.key === "string") {
+            onKey({ code: key.code, key: key.key, altKey: !!key.altKey, shiftKey: !!key.shiftKey, typing: !!key.typing });
+          }
+          return;
+        }
+        onMessage(data);
+      };
       panelPort = toPage.port1;
       send({ type: "panel", port: toEditor.port1 }, [toEditor.port1]);
       frame.contentWindow?.postMessage(

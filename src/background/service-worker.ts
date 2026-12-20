@@ -86,10 +86,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // The editor learns which page it annotates, and the room it's shared in,
-  // from its tab, not from the page, so one site can never open another's
-  // annotations. Only the editor learns the room: the page shares the
-  // content script's DOM.
+  // The editor learns which page it annotates from its tab, not from the
+  // page, so one site can never open another's annotations. The editor
+  // reads the page's room from storage itself; the page shares the content
+  // script's DOM, so it never learns it.
   if (message?.type === "EDITOR_HELLO") {
     const tab = sender.tab;
     if (
@@ -103,9 +103,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const key = tokenKey(tab.id);
     const url = pageKey(tab.url);
-    Promise.all([chrome.storage.session.get(key), roomOf(url).catch(() => null)]).then(([stored, room]) => {
-      sendResponse({ url, token: stored[key], room });
-    });
+    chrome.storage.session.get(key).then((stored) => sendResponse({ url, token: stored[key] }));
     return true;
   }
 

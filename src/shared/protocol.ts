@@ -198,6 +198,10 @@ export interface PanelState {
   // Set while the page is in a room.
   link: string | null;
   status: RoomStatus | null;
+  // Sharing stopped and no panel has shown why yet: the panel opens its
+  // popover and answers "seen". It stays set until then, so a panel that
+  // mounts later, such as when the toolbar unminimizes, still shows it.
+  notice: boolean;
   // This browser first, then everyone else in the room, once each.
   people: Person[];
 }
@@ -205,14 +209,14 @@ export interface PanelState {
 export type ToPanel =
   | { type: "state"; state: PanelState }
   | { type: "joined"; name: string; color: string }
-  | { type: "failed"; message: string }
-  // Sharing stopped; show why.
-  | { type: "notice" };
+  | { type: "failed"; message: string };
 
 export type FromPanel =
   // Shares the page, first setting the user's name when given.
   | { type: "share"; name?: string }
-  | { type: "leave" };
+  | { type: "leave" }
+  // The panel showed the notice.
+  | { type: "seen" };
 
 /** What the panel tells the content script, which sizes its frame. */
 export interface PanelSize {
@@ -223,5 +227,16 @@ export interface PanelSize {
   height: number;
 }
 
-/** Which side of the toolbar slot the popover lines up with. */
-export type PanelAlign = "left" | "right";
+/**
+ * Where the panel may grow, from the content script: which side of the
+ * toolbar slot the popover lines up with, whether it opens above the
+ * toolbar, and how tall the whole frame may get there.
+ */
+export interface PanelPlace {
+  side: "left" | "right";
+  up: boolean;
+  maxHeight: number;
+}
+
+/** What the panel sends the content script, apart from its size: a key the overlay may act on. */
+export type PanelKey = { type: "key"; info: KeyInfo };

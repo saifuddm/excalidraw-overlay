@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Y from "yjs";
 import { roomExists } from "../editor/room";
-import { pageKey, roomOf, setRoom, storedUpdates, type RoomRecord } from "../shared/pageStore";
+import { pageKey, roomOf, setRoomIf, storedUpdates, type RoomRecord } from "../shared/pageStore";
 import { cleanName, getProfile, NAME_LENGTH, setName } from "../shared/profile";
 import { parseShareLink, type ShareLink } from "../shared/shareLink";
 
@@ -13,7 +13,15 @@ type View =
   | { state: "checking" }
   | { state: "invalid" | "outdated" | "missing" | "unreachable" }
   | { state: "declined" }
-  | { state: "ask"; link: ShareLink; drawings: number; current: RoomRecord | null; name: string };
+  | {
+      state: "ask";
+      link: ShareLink;
+      drawings: number;
+      current: RoomRecord | null;
+      name: string;
+      // What joining shares changed since the person last saw it.
+      changed?: boolean;
+    };
 
 /** The annotations this browser has stored for a page. */
 async function drawingsOn(url: string) {
@@ -98,7 +106,8 @@ export default function Join() {
     );
   }
 
-  const { link, current } = view;
+  const asked = view;
+  const { link, current } = asked;
   const site = new URL(link.site);
   const already = current?.room === link.room;
   const clean = cleanName(name);
@@ -106,9 +115,21 @@ export default function Join() {
   async function join() {
     if (!clean || busy) return;
     setBusy(true);
-    await setName(clean);
     const url = pageKey(link.site);
-    await setRoom(url, { room: link.room, key: link.key });
+    // Another tab may have drawn on the page, shared it or joined another
+    // room since this prompt opened. Then ask again, with what joining
+    // would share now.
+    const [drawings, current] = await Promise.all([drawingsOn(url), roomOf(url)]);
+    const now = { ...asked, drawings, current, name: clean, changed: true };
+    const same = current?.room !== link.room && warnings(now).join() === warnings(asked).join();
+    // Joins only if the page is still in the room the prompt named.
+    const record = same && (await setRoomIf(url, current?.room ?? null, { room: link.room, key: link.key }));
+    if (!record || record.room !== link.room) {
+      setBusy(false);
+      show(record ? { ...now, current: record } : now);
+      return;
+    }
+    await setName(clean);
     // Open tabs of the page join too.
     const channel = new BroadcastChannel(`doodlepin:${url}`);
     channel.postMessage({ room: true });
@@ -139,9 +160,13 @@ export default function Join() {
           }}
         >
           <p>
-            Anyone with the link can see the drawings on this page and add their own, live. Drawings sync
-            through Doodlepin's server, and aren't encrypted yet.
+            Anyone with the link can see the drawings on this page and add their own, live. While you
+            annotate, they also see where you point, including the text there. Drawings sync through
+            Doodlepin's server, and aren't encrypted yet.
           </p>
+          {view.changed && (
+            <p className="warning">This page changed on this browser while you were deciding. Check what joining shares now.</p>
+          )}
           {warnings(view).map((note) => (
             <p key={note} className="warning">{note}</p>
           ))}

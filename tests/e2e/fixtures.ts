@@ -90,11 +90,10 @@ export async function createRoom(): Promise<string> {
 }
 
 /**
- * Puts the tab's page in a room, as the Share button will, then reloads it.
+ * Puts a page in a room in the extension's storage, as sharing does.
  * Opening a page made the extension create its database.
  */
-export async function shareIn(page: Page, room: string) {
-  const context = page.context();
+export async function putRoom(context: BrowserContext, url: string, room: string) {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const created = () =>
     worker.evaluate(async () =>
@@ -120,10 +119,25 @@ export async function shareIn(page: Page, room: string) {
           tx.onerror = () => reject(tx.error);
         };
       }),
-    { url: page.url(), room },
+    { url, room },
   );
+}
+
+/** Puts the tab's page in a room, then reloads it. */
+export async function shareIn(page: Page, room: string) {
+  await putRoom(page.context(), page.url(), room);
   await page.reload();
   await overlayReady(page);
+}
+
+/** Sets values in the extension's chrome.storage.local, such as the toolbar's place or the user's name. */
+export async function setStorage(context: BrowserContext, items: Record<string, unknown>) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  await worker.evaluate(
+    (items) =>
+      (globalThis as unknown as { chrome: { storage: { local: { set(items: object): Promise<void> } } } }).chrome.storage.local.set(items),
+    items,
+  );
 }
 
 /** The page's entry in the extension's rooms store, read from the service worker. */

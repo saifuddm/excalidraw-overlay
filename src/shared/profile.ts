@@ -1,6 +1,7 @@
 // The name people in a room see, and a random ID that tells this browser's
 // tabs apart from other people. There are no accounts. Only extension pages
-// read and write it.
+// read and write it. The ID goes to everyone in every room, so it's never a
+// credential: owner or write tokens belong in the rooms store.
 const STORAGE_KEY = "doodlepin-profile";
 
 export const NAME_LENGTH = 32;
